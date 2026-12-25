@@ -25,7 +25,7 @@
     clearTimeout(stopTimer);
     audio.onerror = () => { if (i > 1) play(team, 1); };
     audio.onplaying = () => { last[team] = i; };
-    audio.src = `/songs/${team}${i}.mp3`;
+    audio.src = `songs/${team}${i}.mp3`;
     audio.play().catch(() => {});
     stopTimer = setTimeout(() => audio.pause(), 15000);
   }
@@ -51,12 +51,15 @@
 
   const button = document.createElement('button');
   button.textContent = '♪ on';
-  button.style.cssText = 'position:fixed;left:4px;bottom:4px;z-index:2147483647;opacity:.6;padding:6px';
+  button.style.cssText = 'position:fixed;left:4px;top:4px;z-index:2147483647;opacity:.6;padding:6px';
   button.onclick = () => {
     on = !on; button.textContent = on ? '♪ on' : '♪ off';
     if (!on) audio.pause();
   };
-  const add = () => document.body ? document.body.append(button) : setTimeout(add, 200);
+  const info = document.createElement('div');
+  info.style.cssText = 'position:fixed;left:52px;top:10px;z-index:2147483647;font:11px monospace;color:#fff;background:#000a;padding:2px 4px;pointer-events:none';
+  setInterval(() => { info.textContent = 'TEST: ' + seen + (audio.error ? ' | song file not found' : ''); }, 500);
+  const add = () => document.body ? document.body.append(button, info) : setTimeout(add, 200);
   add();
   window.FightSongs = {status: () => seen, test: t => play(t)};
 })();
