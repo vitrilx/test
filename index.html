@@ -71,7 +71,7 @@ async function startPackedGame(config){
     // dialog, deferred H2H modules, native keyboard and GameMaker load hook.
     // No iframe, changed origin, synthetic load event or unsafe eval.
     document.open();
-    document.write(markup+'<script src="discord.js?v=3"><\/script><script src="fightsongs.js?v=4"><\/script>');
+    document.write(markup+'<script src="discord.js?v=3"><\/script><script src="fightsongs.js?v=5"><\/script>');
     document.close();
   }catch(error){
     for(const url of urls.values())URL.revokeObjectURL(url);
