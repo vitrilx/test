@@ -64,34 +64,33 @@
     prev = now;
   }, 100);
 
-  // FIGHT SONGS option, drawn in the empty slot under KICKOFF RETURNS (page 1).
-  const base = 'position:fixed;z-index:2147483647;box-sizing:border-box;margin:0;color:#fff;text-transform:uppercase;letter-spacing:.15em;';
-  const toggle = document.createElement('button'), text = document.createElement('div');
-  toggle.style.cssText = base + 'background:transparent;border-style:solid;border-color:#fff;padding:0;';
-  text.style.cssText = base + 'text-align:right;line-height:1.35;white-space:pre;pointer-events:none;';
-  text.textContent = 'FIGHT\nSONGS';
-  const label = () => { toggle.textContent = on ? 'ON' : 'OFF'; };
-  toggle.onclick = () => {
-    on = !on; label();
+  // FIGHT SONGS on Options page 1: a real game button, so it scales, animates
+  // and clicks like the others. Same helpers the game's settings page uses.
+  const BUTTON_OBJ = 40, LABEL_OBJ = 73, TITLE_ID = 100290;
+  let made = null; // the button and label for the current visit to Options
+  const inst = id => { try { return yyInst(null, null, id) || null; } catch (_) { return null; } };
+  const make = obj => yyInst({}, null, instance_create_layer(0, 0, 'Instances', YYASSET_REF(obj)));
+  const flip = () => {
+    on = !on;
     if (!on) { clearTimeout(pending); audio.pause(); }
     try { localStorage.setItem('rbuFightSongs', on ? 'on' : 'off'); } catch (_) {}
+    if (made) made.button.gmltext = on ? 'ON' : 'OFF';
   };
-  label();
   setInterval(() => {
-    let here = false;
-    try { here = g_pBuiltIn.get_current_room() === OPTIONS_ROOM && !window.rb_options_page; } catch (_) {}
-    const canvas = here && document.querySelector('canvas');
-    if (!canvas) { toggle.remove(); text.remove(); return; }
-    if (!toggle.isConnected) document.body.append(text, toggle);
-    const r = canvas.getBoundingClientRect(), h = r.height, px = n => n + 'px';
-    const styled = document.querySelector('.rbc-ui-btn');
-    const font = styled ? getComputedStyle(styled).fontFamily : 'monospace';
-    Object.assign(toggle.style, {left: px(r.left + r.width * .7986), top: px(r.top + h * .632),
-      width: px(r.width * .141), height: px(h * .151), borderWidth: px(h * .0094),
-      borderRadius: px(h * .012), boxShadow: `${px(-h * .009)} ${px(h * .009)} #666`,
-      fontSize: px(h * .045), fontFamily: font});
-    Object.assign(text.style, {right: px(window.innerWidth - r.left - r.width * .786),
-      top: px(r.top + h * .647), fontSize: px(h * .045), fontFamily: font});
-  }, 200);
+    try {
+      if (g_pBuiltIn.get_current_room() !== OPTIONS_ROOM) { made = null; return; }
+      const title = inst(TITLE_ID);
+      if (!title) return;
+      if (!made || made.title !== title) {
+        made = {title, button: make(BUTTON_OBJ), label: make(LABEL_OBJ)};
+        // Empty slot under KICKOFF RETURNS (room pixels, 480 x 270).
+        Object.assign(made.button, {x: 392, y: 128, gmltext: on ? 'ON' : 'OFF', gmlonClickAction: flip});
+        Object.assign(made.label, {x: 390, y: 144, gmltext: 'FIGHT\nSONGS', gmldraw_box: false, gmlhalign: 2});
+      }
+      const show = !window.rb_options_page;
+      made.button.visible = made.label.visible = show;
+      made.button.gmlactive = show;
+    } catch (_) {}
+  }, 100);
   window.FightSongs = {status: () => seen, test: t => play(t)};
 })();
