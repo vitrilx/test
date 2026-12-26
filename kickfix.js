@@ -25,16 +25,34 @@
   }, 500);
 })();
 
-// High school runs the match in the game's QB mode, which hands every field goal
-// and extra point to the computer. Turn it off while a kicker's kick is set up.
+// Every career level (high school, college and the pros) runs the match in
+// the game's QB mode. Native setup then hands each field goal and extra point
+// to the computer, the career module's own kick setup never sticks and the
+// career kicker ends up taking a normal snap and throwing instead of kicking.
+// Turn QB mode off only while the kicker's own kick is being set up.
 (() => {
   const wait = setInterval(() => {
     const native = window.gml_Script_s_set_up_fieldgoal;
     if (!window.RBC27CareerOffers || typeof native !== 'function') return;
     clearInterval(wait);
-    const wrapped = function () {
+    const kickerKick = () => {
       const h = window.global?.rbCareerHS;
-      const m = h && h.stage === 'game' && h.position === 'K' ? window.RBC27Career.master() : null;
+      if (h && h.stage === 'game') return h.position === 'K';
+      const C = window.RBC27Career;
+      // A real player offer is open: the game handles that off the field.
+      if (!C || window.RBC27CareerOffers?.current()) return false;
+      try {
+        const session = window.RBC27CareerStart?.practice?.();
+        const pos = session ? session.position :
+          (C.coachPosition?.() || C.state?.()?.position);
+        if (pos !== 'K') return false;
+        const c = window.RBC27?.controller?.();
+        // Never touch the opponent's kick.
+        return !c || Number(c.gmlpossession) === Number(c.gmlhuman_team);
+      } catch (e) { console.warn('[kickfix]', e); return false; }
+    };
+    const wrapped = function () {
+      const m = kickerKick() ? window.RBC27Career?.master?.() : null;
       if (!m || !m.gmlqb_mode) return native.apply(this, arguments);
       const before = m.gmlqb_mode;
       m.gmlqb_mode = 0;
