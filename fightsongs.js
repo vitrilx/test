@@ -1,12 +1,11 @@
-// SEC fight songs: plays songs/<team>1.mp3 ... 5.mp3 when your team scores a TD or wins.
+// FBS fight songs: plays songs/<team>1.mp3 ... 5.mp3 when your team scores a TD or wins.
 (() => {
   const DELAY_MS = 800; // raise or lower to line up with the fireworks
   const OPTIONS_ROOM = 18;
   let on = true, pending;
   try { on = localStorage.getItem('rbuFightSongs') !== 'off'; } catch (_) {}
-  const TEAMS = ['alabama','arkansas','auburn','florida','georgia','kentucky','lsu','mississippi-state',
-    'missouri','oklahoma','ole-miss','south-carolina','tennessee','texas','texas-am','vanderbilt'];
-  const ALIAS = {mississippi:'ole-miss', mississippist:'mississippi-state', msstate:'mississippi-state',
+  const TEAMS = ['air-force', 'akron', 'alabama', 'app-state', 'arizona', 'arizona-state', 'arkansas', 'arkansas-state', 'army', 'auburn', 'ball-state', 'baylor', 'boise-state', 'boston-college', 'bowling-green', 'buffalo', 'byu', 'california', 'central-michigan', 'charlotte', 'cincinnati', 'clemson', 'coastal-carolina', 'colorado', 'colorado-state', 'delaware', 'duke', 'east-carolina', 'eastern-michigan', 'fiu', 'florida', 'florida-atlantic', 'florida-state', 'fresno-state', 'georgia', 'georgia-southern', 'georgia-state', 'georgia-tech', 'hawaii', 'houston', 'illinois', 'indiana', 'iowa', 'iowa-state', 'jacksonville-state', 'james-madison', 'kansas', 'kansas-state', 'kennesaw-state', 'kent-state', 'kentucky', 'liberty', 'louisiana', 'louisiana-tech', 'louisville', 'lsu', 'marshall', 'maryland', 'memphis', 'miami', 'miami-oh', 'michigan', 'michigan-state', 'middle-tennessee', 'minnesota', 'mississippi-state', 'missouri', 'missouri-state', 'navy', 'nc-state', 'nebraska', 'nevada', 'new-mexico', 'new-mexico-state', 'north-carolina', 'north-dakota-state', 'north-texas', 'northern-illinois', 'northwestern', 'notre-dame', 'ohio', 'ohio-state', 'oklahoma', 'oklahoma-state', 'old-dominion', 'ole-miss', 'oregon', 'oregon-state', 'penn-state', 'pitt', 'purdue', 'rice', 'rutgers', 'sacramento-state', 'sam-houston', 'san-diego-state', 'san-jose-state', 'smu', 'south-alabama', 'south-carolina', 'south-florida', 'southern-miss', 'stanford', 'syracuse', 'tcu', 'temple', 'tennessee', 'texas', 'texas-am', 'texas-state', 'texas-tech', 'toledo', 'troy', 'tulane', 'tulsa', 'uab', 'ucf', 'ucla', 'uconn', 'ul-monroe', 'umass', 'unlv', 'usc', 'utah', 'utah-state', 'utep', 'utsa', 'vanderbilt', 'virginia', 'virginia-tech', 'wake-forest', 'washington', 'washington-state', 'west-virginia', 'western-kentucky', 'western-michigan', 'wisconsin', 'wyoming'];
+  const ALIAS = {michiganst:'michigan-state', mississippi:'ole-miss', mississippist:'mississippi-state', msstate:'mississippi-state',
     olemiss:'ole-miss', mizzou:'missouri', bama:'alabama', vandy:'vanderbilt', tamu:'texas-am',
     louisianastate:'lsu', scarolina:'south-carolina'};
   const SILENT = 'data:audio/wav;base64,UklGRiYAAABXQVZFZm10IBAAAAABAAEAQB8AAIA+AAACABAAZGF0YQIAAAAAAA==';
