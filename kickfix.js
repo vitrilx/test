@@ -75,7 +75,11 @@
     clearInterval(wait);
     const kickerDrive = (c) => {
       const down = Number(c?.gmldown);
-      if (down < 1 || down > 4 || Number(c.gmlkicking) !== 0 ||
+      // No gmlkicking check: s_set_up_play is never a kick formation (the
+      // native script clears the flag itself), but a kick or punt just before
+      // this drive can leave the flag stale on the drive's FIRST snap, and
+      // bailing there is exactly what let the kicker throw that first play.
+      if (down < 1 || down > 4 ||
           Number(c.gmlpossession) !== Number(c.gmlhuman_team)) return false;
       const h = window.global?.rbCareerHS;
       if (h && h.stage === 'game') return h.position === 'K';
