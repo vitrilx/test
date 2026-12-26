@@ -48,7 +48,7 @@
       } catch (e) { console.warn('[careerfix]', e); }
       return interested.apply(this, arguments);
     };
-    window.CareerFix = 'v5';
+    window.CareerFix = 'v6';
     clearInterval(wait);
   }, 500);
 })();
@@ -56,24 +56,49 @@
 // Duplicate roster clones: the coach's recruiting class leaves gmlplayer_profile
 // pointing at the last signed recruit (career-offseason.js coachSignsClass),
 // and native "sign the player" responses push that same map onto the roster
-// again — the QB room fills with identical copies of one recruit. Two guards:
-//   1. after the native pick-player response, drop duplicate references of any
-//      roster map (one must survive; the map itself is never destroyed);
+// again — the QB room fills with identical copies of one recruit. Worse, every
+// save/load serialises the duplicated entries into SEPARATE maps with copied
+// content, so a bugged save keeps its clones even after the reference dedupe.
+// Two guards:
+//   1. after the native pick-player response, drop roster clones (see below);
 //   2. between matches, dedupe the roster so an affected save heals itself.
+// A clone is a roster entry whose fingerprint (name, position, every stat and
+// face value) exactly matches an earlier entry. One copy always survives, and
+// the map carrying rb_career always wins — the career player is never dropped
+// in favour of a clone of him. Maps themselves are never destroyed.
 (() => {
+  const FIELDS = ['fname', 'lname', 'position', 'rb_depth_pos', 'age', 'skill',
+    'strength', 'speed', 'stamina', 'potential', 'xp_level', 'signed_year',
+    'face_x', 'face_y', 'skin'];
+  const fingerprint = q => {
+    const parts = [];
+    for (const f of FIELDS) {
+      let v = window.ds_map_find_value(q, f);
+      if (typeof v === 'number') v = Math.round(v * 100) / 100;
+      parts.push(v == null ? '' : String(v));
+    }
+    return parts.join('|');
+  };
   const dedupe = m => {
     const list = m.gmlroster;
     if (!(list >= 0) || !window.ds_exists(list, 2)) return false;
-    const seen = new Set();
-    let removed = 0;
-    for (let i = window.ds_list_size(list) - 1; i >= 0; i--) {
-      const q = window.ds_list_find_value(list, i);
-      if (q && typeof q === 'object') {
-        if (seen.has(q)) { window.ds_list_delete(list, i); removed++; }
-        else seen.add(q);
-      }
+    const size = window.ds_list_size(list);
+    const value = i => window.ds_list_find_value(list, i);
+    const kept = new Map();
+    const kill = [];
+    for (let i = 0; i < size; i++) {
+      const q = value(i);
+      if (!q || typeof q !== 'object') continue;
+      const key = fingerprint(q);
+      const prev = kept.get(key);
+      if (prev === undefined) { kept.set(key, i); continue; }
+      const prevMap = value(prev), qCareer = !!window.ds_map_find_value(q, 'rb_career');
+      const prevCareer = !!window.ds_map_find_value(prevMap, 'rb_career');
+      if (qCareer && !prevCareer) { kill.push(prev); kept.set(key, i); }
+      else kill.push(i);
     }
-    return removed > 0;
+    for (let k = kill.length - 1; k >= 0; k--) window.ds_list_delete(list, kill[k]);
+    return kill.length > 0;
   };
   // 1. The native sign-the-player response re-adds gmlplayer_profile even
   //    when it is already on the roster. Trim the copies it just made.
