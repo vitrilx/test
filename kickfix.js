@@ -65,17 +65,32 @@
   }, 500);
 })();
 
-// High school kicker: your team's offense is always played by the computer.
+// Kicker careers: your team's offensive drives are always played by the
+// computer. High school needed its own guard; college and the pros set up
+// the same native live snap, so skip the drive the same way at every level.
 (() => {
   const wait = setInterval(() => {
     const native = window.gml_Script_s_set_up_play;
     if (!window.RBC27CareerOffers || typeof native !== 'function') return;
     clearInterval(wait);
-    const wrapped = function (c) {
-      const h = window.global?.rbCareerHS;
+    const kickerDrive = (c) => {
       const down = Number(c?.gmldown);
-      if (h && h.stage === 'game' && h.position === 'K' && down >= 1 && down <= 4 &&
-          Number(c.gmlpossession) === Number(c.gmlhuman_team)) {
+      if (down < 1 || down > 4 || Number(c.gmlkicking) !== 0 ||
+          Number(c.gmlpossession) !== Number(c.gmlhuman_team)) return false;
+      const h = window.global?.rbCareerHS;
+      if (h && h.stage === 'game') return h.position === 'K';
+      const C = window.RBC27Career;
+      // A real player offer is open: the game handles that off the field.
+      if (!C || window.RBC27CareerOffers?.current()) return false;
+      try {
+        // Practice reps run their own kick-drill flow (KickFix above).
+        if (window.RBC27CareerStart?.practice?.()) return false;
+        const pos = C.coachPosition?.() || C.state?.()?.position;
+        return pos === 'K';
+      } catch (e) { console.warn('[kickfix]', e); return false; }
+    };
+    const wrapped = function (c) {
+      if (kickerDrive(c)) {
         // The game only skips a drive from these values.
         c.gmlkicking = 0;
         c.gmlstate = 1;
