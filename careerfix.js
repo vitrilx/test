@@ -48,7 +48,39 @@
       } catch (e) { console.warn('[careerfix]', e); }
       return interested.apply(this, arguments);
     };
-    window.CareerFix = 'v3';
+    window.CareerFix = 'v4';
     clearInterval(wait);
+  }, 500);
+})();
+
+// Transfer portal: a move that stays inside the same division never rebuilt
+// the human fixture list, so the hub showed the new school but the next game
+// still came from the old school's schedule (career-offseason.js only
+// rebuilds fixtures for D3 moves). Rebuild them for every completed move and
+// keep the career state's school id in step with it.
+(() => {
+  const wait = setInterval(() => {
+    const P = window.RBC27CareerPortal, make = window.gml_Script_s_create_my_fixture_list;
+    const nativeOpen = P && P.open;
+    if (typeof nativeOpen !== 'function' || typeof make !== 'function') return;
+    clearInterval(wait);
+    P.open = function (opts) {
+      const m = opts && opts.m, before = m ? Number(m.gmlmyteam_id) : null;
+      const commit = opts && opts.commit;
+      if (commit) opts.commit = function () {
+        const result = commit.apply(this, arguments);
+        try {
+          if (m && Number(m.gmlmyteam_id) !== before) {
+            const old = m.gmlfixturelist;
+            m.gmlfixturelist = make(m, m);
+            if (old != null && old !== m.gmlfixturelist && window.ds_exists(old, 2)) window.ds_list_destroy(old);
+            const s = window.RBC27Career.state(m);
+            if (s) { s.school = Number(m.gmlmyteam_id); window.RBC27Career.save(s, m); }
+          }
+        } catch (e) { console.warn('[careerfix] transfer fixtures', e); }
+        return result;
+      };
+      return nativeOpen.apply(this, arguments);
+    };
   }, 500);
 })();
