@@ -48,9 +48,62 @@
       } catch (e) { console.warn('[careerfix]', e); }
       return interested.apply(this, arguments);
     };
-    window.CareerFix = 'v4';
+    window.CareerFix = 'v5';
     clearInterval(wait);
   }, 500);
+})();
+
+// Duplicate roster clones: the coach's recruiting class leaves gmlplayer_profile
+// pointing at the last signed recruit (career-offseason.js coachSignsClass),
+// and native "sign the player" responses push that same map onto the roster
+// again — the QB room fills with identical copies of one recruit. Two guards:
+//   1. after the native pick-player response, drop duplicate references of any
+//      roster map (one must survive; the map itself is never destroyed);
+//   2. between matches, dedupe the roster so an affected save heals itself.
+(() => {
+  const dedupe = m => {
+    const list = m.gmlroster;
+    if (!(list >= 0) || !window.ds_exists(list, 2)) return false;
+    const seen = new Set();
+    let removed = 0;
+    for (let i = window.ds_list_size(list) - 1; i >= 0; i--) {
+      const q = window.ds_list_find_value(list, i);
+      if (q && typeof q === 'object') {
+        if (seen.has(q)) { window.ds_list_delete(list, i); removed++; }
+        else seen.add(q);
+      }
+    }
+    return removed > 0;
+  };
+  // 1. The native sign-the-player response re-adds gmlplayer_profile even
+  //    when it is already on the roster. Trim the copies it just made.
+  const wait = setInterval(() => {
+    const native = window.gml_Script_btn_response_pick_player_yes;
+    const C = window.RBC27Career;
+    if (typeof native !== 'function' || !C || !window.RBC27CareerOffers) return;
+    clearInterval(wait);
+    const wrapped = function () {
+      const result = native.apply(this, arguments);
+      try {
+        const m = C.master();
+        if (m && C.inCareerSave() && !window.RBC27CareerOffers?.current()) dedupe(m);
+      } catch (e) { console.warn('[careerfix] pick player', e); }
+      return result;
+    };
+    const scripts = window.JSON_game?.Scripts;
+    if (Array.isArray(scripts)) scripts.forEach((f, i) => { if (f === native) scripts[i] = wrapped; });
+    window.gml_Script_btn_response_pick_player_yes = wrapped;
+  }, 500);
+  // 2. Heal saves that already carry duplicates (menus only — never mid-match).
+  setInterval(() => {
+    try {
+      const C = window.RBC27Career;
+      const m = C && C.master();
+      if (!m || !C.inCareerSave() || window.RBC27?.controller?.() ||
+          window.RBC27CareerOffers?.current()) return;
+      dedupe(m);
+    } catch (e) { console.warn('[careerfix] roster repair', e); }
+  }, 3000);
 })();
 
 // Transfer portal: a move that stays inside the same division never rebuilt
