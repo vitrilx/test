@@ -1,0 +1,72 @@
+// Early-tap guard for field goals and extra points: taps left over from skipping
+// ahead are ignored until the finger/mouse is lifted and a short pause passes.
+(() => {
+  const WAIT_MS = 350;
+  let ball = null, state = -1, since = 0, released = false;
+  const wait = setInterval(() => {
+    const update = window.gml_Script_s_update_ball_fieldgoal, down = window.mouse_check_button;
+    if (typeof update !== 'function' || typeof down !== 'function') return;
+    clearInterval(wait);
+    const wrapped = function (inst) {
+      if (inst !== ball || inst.gmlstate !== state) {
+        ball = inst; state = inst.gmlstate; since = Date.now(); released = false;
+      }
+      if (!down(1)) released = true;
+      // State 0 is the power tap, state 2 the aim tap. State 1 waits for release, so leave it alone.
+      const block = (state === 0 || state === 2) && (!released || Date.now() - since < WAIT_MS);
+      if (!block) return update.apply(this, arguments);
+      window.mouse_check_button = () => false;
+      try { return update.apply(this, arguments); } finally { window.mouse_check_button = down; }
+    };
+    const scripts = window.JSON_game?.Scripts;
+    if (Array.isArray(scripts)) scripts.forEach((f, i) => { if (f === update) scripts[i] = wrapped; });
+    window.gml_Script_s_update_ball_fieldgoal = wrapped;
+    window.KickFix = 'on';
+  }, 500);
+})();
+
+// High school runs the match in the game's QB mode, which hands every field goal
+// and extra point to the computer. Turn it off while a kicker's kick is set up.
+(() => {
+  const wait = setInterval(() => {
+    const native = window.gml_Script_s_set_up_fieldgoal;
+    if (!window.RBC27CareerOffers || typeof native !== 'function') return;
+    clearInterval(wait);
+    const wrapped = function () {
+      const h = window.global?.rbCareerHS;
+      const m = h && h.stage === 'game' && h.position === 'K' ? window.RBC27Career.master() : null;
+      if (!m || !m.gmlqb_mode) return native.apply(this, arguments);
+      const before = m.gmlqb_mode;
+      m.gmlqb_mode = 0;
+      try { return native.apply(this, arguments); } finally { m.gmlqb_mode = before; }
+    };
+    const scripts = window.JSON_game?.Scripts;
+    if (Array.isArray(scripts)) scripts.forEach((f, i) => { if (f === native) scripts[i] = wrapped; });
+    window.gml_Script_s_set_up_fieldgoal = wrapped;
+    window.HSKickFix = 'on';
+  }, 500);
+})();
+
+// High school kicker: your team's offense is always played by the computer.
+(() => {
+  const wait = setInterval(() => {
+    const native = window.gml_Script_s_set_up_play;
+    if (!window.RBC27CareerOffers || typeof native !== 'function') return;
+    clearInterval(wait);
+    const wrapped = function (c) {
+      const h = window.global?.rbCareerHS;
+      const down = Number(c?.gmldown);
+      if (h && h.stage === 'game' && h.position === 'K' && down >= 1 && down <= 4 &&
+          Number(c.gmlpossession) === Number(c.gmlhuman_team)) {
+        // The game only skips a drive from these values.
+        c.gmlkicking = 0;
+        c.gmlstate = 1;
+      }
+      return native.apply(this, arguments);
+    };
+    const scripts = window.JSON_game?.Scripts;
+    if (Array.isArray(scripts)) scripts.forEach((f, i) => { if (f === native) scripts[i] = wrapped; });
+    window.gml_Script_s_set_up_play = wrapped;
+    window.HSOffenseFix = 'on';
+  }, 600);
+})();
