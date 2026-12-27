@@ -12,17 +12,60 @@
  *   window.FieldStormTest()    — spawn the storm right now
  *   window.FieldStormProbe()   — dump geometry + diagnosis
  *   window.FieldStormCleanup() — despawn all storm fans
- * Stamp: window.FieldStorm = 'v2'
+ * Stamp: window.FieldStorm = 'v3'
  * ============================================================ */
 (() => {
   'use strict';
-  window.FieldStorm = 'v2';
+  window.FieldStorm = 'v3';
 
   const THRESHOLD = 6; // opponent-strength edge needed for an "upset"
-  const STORM_MS = 9000;
+  const STORM_MS = 14000;
 
   let spawned = [];
   let cleanupTimer = null;
+  let steerTimer = null;
+
+  // each fan: { id, tx, ty } — the ring spot it runs to around the winner
+  const steerFans = () => {
+    for (const f of spawned) {
+      try {
+        const d = window.yyInst(null, null, f.id);
+        if (!d) continue;
+        const dx = f.tx - Number(d.x), dy = f.ty - Number(d.y);
+        const dist = Math.hypot(dx, dy);
+        if (dist > 8) {
+          const step = Math.min(dist, 3.2 + Math.random() * 2.2);
+          d.x = Number(d.x) + (dx / dist) * step;
+          d.y = Number(d.y) + (dy / dist) * step;
+        } else {
+          // arrived: mill around the spot
+          d.x = Number(d.x) + (Math.random() * 2 - 1) * 1.6;
+          d.y = Number(d.y) + (Math.random() * 2 - 1) * 1.2;
+        }
+      } catch (_) {}
+    }
+  };
+
+  // Where the winning team stands: centroid of the offense players when the
+  // human team has possession; midfield otherwise.
+  const winnerSpot = cont => {
+    try {
+      const players = window.GetWithArray(window.YYASSET_REF ? window.YYASSET_REF(0x0000006c) : null);
+      const humanWon = Number(cont.gmlpossession) === Number(cont.gmlhuman_team);
+      let sx = 0, sy = 0, n = 0;
+      for (const p of players || []) {
+        if (!p || p.x == null) continue;
+        if (humanWon && !p.gmloffense) continue;
+        sx += Number(p.x); sy += Number(p.y); n++;
+      }
+      if (n > 0) {
+        const x = Math.min(2400, Math.max(200, sx / n));
+        const y = Math.min(460, Math.max(140, sy / n));
+        return { x, y };
+      }
+    } catch (_) {}
+    return { x: 1300, y: 300 };
+  };
 
   const first = asset => {
     try {
@@ -74,16 +117,16 @@
       if (sprites.length) {
         try { added.sprite_index = sprites[Math.floor(Math.random() * sprites.length)]; } catch (_) {}
       }
-      spawned.push(added.id);
-      return added.id;
+      return added.id; // caller tracks it (with a steering target)
     } catch (_) { return null; }
   };
 
   const cleanup = () => {
     if (cleanupTimer) { clearInterval(cleanupTimer); cleanupTimer = null; }
-    for (const id of spawned) {
+    if (steerTimer) { clearInterval(steerTimer); steerTimer = null; }
+    for (const f of spawned) {
       try {
-        const d = window.yyInst(null, null, id);
+        const d = window.yyInst(null, null, f && f.id != null ? f.id : f);
         if (d && typeof window.instance_destroy === 'function') window.instance_destroy(d);
       } catch (_) {}
     }
@@ -102,16 +145,22 @@
       }
     } catch (_) {}
     // Field: x 100–2500, sidelines at y 132/468. Spawn just outside each
-    // sideline so fans pour onto the field.
+    // sideline, then steer everyone to a ring around the winning team.
+    const spot = winnerSpot(cont);
     const n = 26;
     for (let i = 0; i < n; i++) {
       const x = 200 + Math.random() * 2200; // 200–2400
       const top = i % 2 === 0;
       const y = top ? 100 + Math.random() * 40 : 470 + Math.random() * 40; // 100–140 / 470–510
-      trackedSpawn(cont, other, x, y, sprites);
+      const ang = Math.random() * Math.PI * 2;
+      const rad = 60 + Math.random() * 120; // ring around the winner
+      const id = trackedSpawn(cont, other, x, y, sprites);
+      if (id != null) spawned.push({ id, tx: spot.x + Math.cos(ang) * rad, ty: spot.y + Math.sin(ang) * rad * 0.6 });
     }
     try { if (typeof window.gml_Script_s_sound_audience_fg === 'function') window.gml_Script_s_sound_audience_fg(cont, other); } catch (_) {}
-    console.log('[fieldstorm] ' + spawned.length + '/26 fans on the field');
+    console.log('[fieldstorm] ' + spawned.length + '/26 fans on the field, converging on ' + Math.round(spot.x) + ',' + Math.round(spot.y));
+    if (steerTimer) clearInterval(steerTimer);
+    steerTimer = setInterval(steerFans, 60);
     const started = Date.now();
     cleanupTimer = setInterval(() => {
       const tooLong = Date.now() - started > STORM_MS;
