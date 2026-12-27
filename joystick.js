@@ -12,7 +12,7 @@
  *   - window.RBJoystick.cycle()
  * The choice persists in localStorage.
  *
- * Stamp: window.RBJoystick.version = 'v7'
+ * Stamp: window.RBJoystick.version = 'v8'
  * ============================================================================
  */
 (() => {
@@ -30,7 +30,7 @@
   const KNOB = () => SIZES[mode] ? SIZES[mode][1] : 48;
   const DEAD = 6;
 
-  const api = { version: 'v7', active: false, angle: 0, force: 1, cycle: cycleMode };
+  const api = { version: 'v8', active: false, angle: 0, force: 1, cycle: cycleMode };
   window.RBJoystick = api;
 
   function label() {
@@ -147,12 +147,22 @@
       // The RBC27 credits are an HTML overlay on top of this room — hide the
       // button whenever they're open (title/instances all stay live).
       if (window.RBC27Credits && window.RBC27Credits.visible) {
-        if (made) { made.button.visible = made.label.visible = false; made.button.gmlactive = false; made = null; }
+        if (made) {
+          made.button.visible = made.label.visible = false;
+          made.button.gmlactive = false;
+          made = null;
+          console.log('[joystick] credits overlay open — OPTIONS button hidden');
+        }
         return;
       }
       const title = inst(TITLE_ID);
+      // A credits-room variant without the options title — hide there too.
       if (window.g_pBuiltIn.get_current_room() !== OPTIONS_ROOM || !title) {
-        if (made) { made.button.visible = made.label.visible = false; made.button.gmlactive = false; made = null; }
+        if (made) {
+          made.button.visible = made.label.visible = false;
+          made.button.gmlactive = false;
+          made = null;
+        }
         return;
       }
       if (!made || made.title !== title) {
