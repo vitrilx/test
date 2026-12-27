@@ -48,7 +48,7 @@
       } catch (e) { console.warn('[careerfix]', e); }
       return interested.apply(this, arguments);
     };
-    window.CareerFix = 'v7';
+    window.CareerFix = 'v9';
     clearInterval(wait);
   }, 500);
 })();
@@ -69,7 +69,7 @@
 (() => {
   const FIELDS = ['fname', 'lname', 'position', 'rb_depth_pos', 'age', 'skill',
     'strength', 'speed', 'stamina', 'potential', 'xp_level', 'signed_year',
-    'face_x', 'face_y', 'skin'];
+    'face_x', 'face_y', 'skin', 'randnum'];
   const fingerprint = q => {
     const parts = [];
     for (const f of FIELDS) {
@@ -98,6 +98,15 @@
       else kill.push(i);
     }
     for (let k = kill.length - 1; k >= 0; k--) window.ds_list_delete(list, kill[k]);
+    if (kill.length) {
+      try {
+        const d = document.createElement('div');
+        d.textContent = 'careerfix v9: removed ' + kill.length + ' duplicate player cards. Your roster is repaired.';
+        d.style.cssText = 'position:fixed;left:10%;right:10%;top:12px;z-index:2147483647;background:#000d;color:#fff;border:2px solid #fff;padding:10px;font:14px sans-serif;text-align:center';
+        document.body.append(d);
+        setTimeout(() => d.remove(), 8000);
+      } catch (_) {}
+    }
     return kill.length > 0;
   };
   // 1. The native sign-the-player response re-adds gmlplayer_profile even
@@ -190,5 +199,49 @@
       } catch (e) { console.warn('[careerfix] franchise roster order', e); }
       return nativeCeiling.apply(this, arguments);
     };
+  }, 500);
+})();
+
+// Transfer heal: saves that moved schools before the fixture-list fix (v4)
+// still carry the old school's fixture list, and the hub's next game is read
+// from it. v4 only repairs transfers made while it was loaded. This repair
+// checks the list itself: if no fixture involves the player's current team,
+// the list belongs to the old school — rebuild it from the league schedule
+// (team-agnostic) and bring the career state's school id in step. Runs once
+// per team/year so an empty schedule can't cause repeat rebuilds.
+(() => {
+  const wait = setInterval(() => {
+    const C = window.RBC27Career, make = window.gml_Script_s_create_my_fixture_list;
+    if (!C || typeof make !== 'function' || typeof window.RBC27CareerOffers === 'undefined') return;
+    clearInterval(wait);
+    let healed = null;
+    setInterval(() => {
+      try {
+        const m = C.master();
+        if (!m || !C.inCareerSave() || window.RBC27?.controller?.() ||
+            window.RBC27CareerOffers?.current()) return;
+        const list = m.gmlfixturelist;
+        if (!(list >= 0) || !window.ds_exists(list, 2)) return;
+        const size = window.ds_list_size(list);
+        let mine = false;
+        for (let i = 0; i < size; i++) {
+          const fix = window.ds_list_find_value(list, i);
+          if (!fix || typeof fix !== 'object') continue;
+          const away = window.ds_map_find_value(fix, 'away_team');
+          const home = window.ds_map_find_value(fix, 'home_team');
+          if (Number(away) === Number(m.gmlmyteam_id) || Number(home) === Number(m.gmlmyteam_id)) { mine = true; break; }
+        }
+        if (mine) return;
+        const stamp = Number(m.gmlmyteam_id) + '/' + Number(m.gmlyear);
+        if (healed === stamp) return;
+        healed = stamp;
+        const old = list;
+        m.gmlfixturelist = make(m, m);
+        if (window.ds_exists(old, 2)) window.ds_list_destroy(old);
+        const s = C.state(m);
+        if (s && Number(s.school) !== Number(m.gmlmyteam_id)) { s.school = Number(m.gmlmyteam_id); C.save(s, m); }
+        console.log('[careerfix] fixture list belonged to the old school — rebuilt from the schedule');
+      } catch (e) { console.warn('[careerfix] transfer heal', e); }
+    }, 3000);
   }, 500);
 })();
