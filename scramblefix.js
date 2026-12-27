@@ -445,9 +445,12 @@
             }
             // 2) scramble defense: the native sends EVERY defender to the QB
             //    (s_received_AI_new) — far ones abandon 4 WRs deep, near ones
-            //    chase the current position and juke easily.
+            //    chase the current position at force 1.0 and never close.
             //    - Far DBs/LBs (with a live coverage job) keep their coverage.
-            //    - Near defenders LEAD the carrier: aim where he's going.
+            //    - Near defenders LEAD the carrier, boost their force past
+            //      native (same lever as the D-line rush), and spread their
+            //      intercept points so they surround instead of trailing in
+            //      a conga line.
             if ((st === 5 || st === 9) && H && Number(inst.gmlposition) >= 7) {
               const dCarrier = pt_dist(inst.x, inst.y, Number(H.x), Number(H.y));
               if (dCarrier > 240) {
@@ -456,10 +459,12 @@
               }
               // lead pursuit: intercept the carrier's future position
               const lead = Math.min(14, dCarrier / 12); // frames ahead
-              const tx = Number(H.x) + (Number(H.hspeed) || 0) * lead;
-              const ty = Number(H.y) + (Number(H.vspeed) || 0) * lead;
+              const spreadX = ((Number(inst.id) * 37) % 61) - 30;  // ±30px, per defender
+              const spreadY = ((Number(inst.id) * 53) % 41) - 20;  // ±20px
+              const tx = Number(H.x) + (Number(H.hspeed) || 0) * lead + spreadX;
+              const ty = Number(H.y) + (Number(H.vspeed) || 0) * lead + spreadY;
               inst.gmljdir = pt_dir(inst.x, inst.y, tx, ty);
-              inst.gmljforce = 1;
+              inst.gmljforce = Math.max(Number(inst.gmljforce) || 0, dCarrier < 150 ? 1.22 : 1.1);
               return;
             }
           }
@@ -479,6 +484,6 @@
     }
     window.gml_Script_s_update_ball = wrappedBall;
     if (wrappedDest) window.gml_Script_s_get_destination = wrappedDest;
-    window.ScrambleFix = 'v25';
+    window.ScrambleFix = 'v26';
   }, 500);
 })();

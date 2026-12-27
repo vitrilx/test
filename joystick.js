@@ -12,7 +12,7 @@
  *   - window.RBJoystick.cycle()
  * The choice persists in localStorage.
  *
- * Stamp: window.RBJoystick.version = 'v5'
+ * Stamp: window.RBJoystick.version = 'v6'
  * ============================================================================
  */
 (() => {
@@ -30,7 +30,7 @@
   const KNOB = () => SIZES[mode] ? SIZES[mode][1] : 48;
   const DEAD = 6;
 
-  const api = { version: 'v5', active: false, angle: 0, force: 1, cycle: cycleMode };
+  const api = { version: 'v6', active: false, angle: 0, force: 1, cycle: cycleMode };
   window.RBJoystick = api;
 
   function label() {
@@ -144,9 +144,15 @@
   setInterval(() => {
     try {
       if (typeof window.g_pBuiltIn?.get_current_room !== 'function') return;
+      // Credits share the options room (obj_credits instances live there) —
+      // hide the button whenever a credits screen is up.
+      let creditsLive = false;
+      try {
+        const cr = window.GetWithArray(window.YYASSET_REF ? window.YYASSET_REF(0x00000061) : null);
+        creditsLive = Array.isArray(cr) && cr.length > 0;
+      } catch (_) {}
       const title = inst(TITLE_ID);
-      // The credits share the room but have no options title — hide there.
-      if (window.g_pBuiltIn.get_current_room() !== OPTIONS_ROOM || !title) {
+      if (window.g_pBuiltIn.get_current_room() !== OPTIONS_ROOM || !title || creditsLive) {
         if (made) { made.button.visible = made.label.visible = false; made.button.gmlactive = false; made = null; }
         return;
       }
