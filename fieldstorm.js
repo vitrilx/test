@@ -1,71 +1,31 @@
 /* ============================================================
- * fieldstorm.js v2 — fans storm the field after a big upset win
+ * fieldstorm.js v4 — fans storm the field after a big upset win
  * ------------------------------------------------------------
  * Hooks s_end_match. Win detection reads the live score array
- * (cont.gmlteam_score[gmlhuman_team]) — the fixture's human_win
- * flag is still "unplayed" while the match room is open, so the
- * v1 hook could never fire. Field dims (from the engine's OOB
- * checks): x 100–2500, sidelines at y 132/468. Fans spawn just
- * outside the sidelines and wander onto the field.
+ * (cont.gmlteam_score[gmlhuman_team]). On an upset win the human
+ * team's players jog to midfield, then 26 fans rush in from both
+ * sidelines and swarm them for ~14s.
+ * Field dims (from the engine's OOB checks): x 100–2500, y 132–468.
  *
  * Console helpers (run during a match):
- *   window.FieldStormTest()    — spawn the storm right now
- *   window.FieldStormProbe()   — dump geometry + diagnosis
+ *   window.FieldStormTest()    — run the whole sequence right now
+ *   window.FieldStormProbe()   — dump geometry + dummy render fields
  *   window.FieldStormCleanup() — despawn all storm fans
- * Stamp: window.FieldStorm = 'v3'
+ * Stamp: window.FieldStorm = 'v5'
  * ============================================================ */
 (() => {
   'use strict';
-  window.FieldStorm = 'v3';
+  window.FieldStorm = 'v5';
 
   const THRESHOLD = 6; // opponent-strength edge needed for an "upset"
-  const STORM_MS = 14000;
+  const STORM_MS = 16000;
+  const FAN_COUNT = 120;
 
-  let spawned = [];
+  let fans = []; // { id, tx, ty } — destroyed on cleanup
+  let movers = []; // { ref, tx, ty } — players steered to midfield (not destroyed)
   let cleanupTimer = null;
   let steerTimer = null;
-
-  // each fan: { id, tx, ty } — the ring spot it runs to around the winner
-  const steerFans = () => {
-    for (const f of spawned) {
-      try {
-        const d = window.yyInst(null, null, f.id);
-        if (!d) continue;
-        const dx = f.tx - Number(d.x), dy = f.ty - Number(d.y);
-        const dist = Math.hypot(dx, dy);
-        if (dist > 8) {
-          const step = Math.min(dist, 3.2 + Math.random() * 2.2);
-          d.x = Number(d.x) + (dx / dist) * step;
-          d.y = Number(d.y) + (dy / dist) * step;
-        } else {
-          // arrived: mill around the spot
-          d.x = Number(d.x) + (Math.random() * 2 - 1) * 1.6;
-          d.y = Number(d.y) + (Math.random() * 2 - 1) * 1.2;
-        }
-      } catch (_) {}
-    }
-  };
-
-  // Where the winning team stands: centroid of the offense players when the
-  // human team has possession; midfield otherwise.
-  const winnerSpot = cont => {
-    try {
-      const players = window.GetWithArray(window.YYASSET_REF ? window.YYASSET_REF(0x0000006c) : null);
-      const humanWon = Number(cont.gmlpossession) === Number(cont.gmlhuman_team);
-      let sx = 0, sy = 0, n = 0;
-      for (const p of players || []) {
-        if (!p || p.x == null) continue;
-        if (humanWon && !p.gmloffense) continue;
-        sx += Number(p.x); sy += Number(p.y); n++;
-      }
-      if (n > 0) {
-        const x = Math.min(2400, Math.max(200, sx / n));
-        const y = Math.min(460, Math.max(140, sy / n));
-        return { x, y };
-      }
-    } catch (_) {}
-    return { x: 1300, y: 300 };
-  };
+  let spawnBatchTimer = null;
 
   const first = asset => {
     try {
@@ -73,6 +33,8 @@
       return l && l.length ? l[0] : null;
     } catch (_) { return null; }
   };
+
+  const MID = { x: 1300, y: 300 }; // middle of the field
 
   const strength = (cont, other, teamId) => {
     try {
@@ -99,6 +61,44 @@
     } catch (_) { return null; }
   };
 
+  // The human team's players (gmloffense is relative to possession).
+  const humanPlayers = cont => {
+    try {
+      const humanIsOffense = Number(cont.gmlpossession) === Number(cont.gmlhuman_team);
+      const list = window.GetWithArray(window.YYASSET_REF ? window.YYASSET_REF(0x0000006c) : null) || [];
+      return list.filter(p => p && p.x != null && !!p.gmloffense === humanIsOffense);
+    } catch (_) { return []; }
+  };
+
+  const step = (d, tx, ty, spd) => {
+    const dx = tx - Number(d.x), dy = ty - Number(d.y);
+    const dist = Math.hypot(dx, dy);
+    if (dist > 8) {
+      const s = Math.min(dist, spd + Math.random() * spd * 0.6);
+      d.x = Number(d.x) + (dx / dist) * s;
+      d.y = Number(d.y) + (dy / dist) * s;
+      return false;
+    }
+    // arrived: mill around the spot
+    d.x = Number(d.x) + (Math.random() * 2 - 1) * 1.6;
+    d.y = Number(d.y) + (Math.random() * 2 - 1) * 1.2;
+    return true;
+  };
+
+  const steerAll = () => {
+    for (const m of movers) {
+      try {
+        if (m.ref) step(m.ref, m.tx, m.ty, 2.6); // players jog
+      } catch (_) {}
+    }
+    for (const f of fans) {
+      try {
+        const d = window.yyInst(null, null, f.id);
+        if (d) step(d, f.tx, f.ty, 3.4); // fans sprint
+      } catch (_) {}
+    }
+  };
+
   // s_create_dummy doesn't return the id — find the new dummy by diffing
   // the dummy instance pool before/after the call.
   const trackedSpawn = (cont, other, x, y, sprites) => {
@@ -117,20 +117,22 @@
       if (sprites.length) {
         try { added.sprite_index = sprites[Math.floor(Math.random() * sprites.length)]; } catch (_) {}
       }
-      return added.id; // caller tracks it (with a steering target)
+      return added ? added.id : null;
     } catch (_) { return null; }
   };
 
   const cleanup = () => {
     if (cleanupTimer) { clearInterval(cleanupTimer); cleanupTimer = null; }
     if (steerTimer) { clearInterval(steerTimer); steerTimer = null; }
-    for (const f of spawned) {
+    if (spawnBatchTimer) { clearTimeout(spawnBatchTimer); spawnBatchTimer = null; }
+    for (const f of fans) {
       try {
         const d = window.yyInst(null, null, f && f.id != null ? f.id : f);
         if (d && typeof window.instance_destroy === 'function') window.instance_destroy(d);
       } catch (_) {}
     }
-    spawned = [];
+    fans = [];
+    movers = []; // players are NOT destroyed — just stop steering them
   };
   window.FieldStormCleanup = cleanup;
 
@@ -144,23 +146,36 @@
         if (s != null && s !== -4) sprites.push(s);
       }
     } catch (_) {}
-    // Field: x 100–2500, sidelines at y 132/468. Spawn just outside each
-    // sideline, then steer everyone to a ring around the winning team.
-    const spot = winnerSpot(cont);
-    const n = 26;
-    for (let i = 0; i < n; i++) {
-      const x = 200 + Math.random() * 2200; // 200–2400
-      const top = i % 2 === 0;
-      const y = top ? 100 + Math.random() * 40 : 470 + Math.random() * 40; // 100–140 / 470–510
+    // 1) the human team jogs to a celebration huddle at midfield
+    const team = humanPlayers(cont);
+    for (const p of team) {
       const ang = Math.random() * Math.PI * 2;
-      const rad = 60 + Math.random() * 120; // ring around the winner
-      const id = trackedSpawn(cont, other, x, y, sprites);
-      if (id != null) spawned.push({ id, tx: spot.x + Math.cos(ang) * rad, ty: spot.y + Math.sin(ang) * rad * 0.6 });
+      const rad = 15 + Math.random() * 90;
+      movers.push({ ref: p, tx: MID.x + Math.cos(ang) * rad, ty: MID.y + Math.sin(ang) * rad * 0.7 });
     }
+    // 2) fans spawn on both sidelines in small batches (no spawn hitch) and
+    //    rush the huddle in a wide multi-ring swarm
+    let spawnedCount = 0;
+    const spawnBatch = () => {
+      try {
+        for (let b = 0; b < 16 && spawnedCount < FAN_COUNT; b++, spawnedCount++) {
+          const i = spawnedCount;
+          const x = 200 + Math.random() * 2200; // 200–2400
+          const top = i % 2 === 0;
+          const y = top ? 100 + Math.random() * 40 : 470 + Math.random() * 40;
+          const ang = Math.random() * Math.PI * 2;
+          const rad = 60 + Math.random() * 230; // wide swarm around the huddle
+          const id = trackedSpawn(cont, other, x, y, sprites);
+          if (id != null) fans.push({ id, tx: MID.x + Math.cos(ang) * rad, ty: MID.y + Math.sin(ang) * rad * 0.6 });
+        }
+      } catch (e) { console.warn('[fieldstorm]', e); }
+      if (spawnedCount < FAN_COUNT) spawnBatchTimer = setTimeout(spawnBatch, 40);
+    };
+    spawnBatch();
     try { if (typeof window.gml_Script_s_sound_audience_fg === 'function') window.gml_Script_s_sound_audience_fg(cont, other); } catch (_) {}
-    console.log('[fieldstorm] ' + spawned.length + '/26 fans on the field, converging on ' + Math.round(spot.x) + ',' + Math.round(spot.y));
+    console.log('[fieldstorm] fans rushing midfield (' + team.length + ' players, up to ' + FAN_COUNT + ' incoming)');
     if (steerTimer) clearInterval(steerTimer);
-    steerTimer = setInterval(steerFans, 60);
+    steerTimer = setInterval(steerAll, 60);
     const started = Date.now();
     cleanupTimer = setInterval(() => {
       const tooLong = Date.now() - started > STORM_MS;
@@ -193,7 +208,8 @@
         myTeamId: myId,
         fixtureFound: !!fix,
         fixtureWin: fix ? String(window.ds_map_find_value(fix, 'human_win')) : '(none)',
-        scrimmageX: cont.gmlx_scrim
+        scrimmageX: cont.gmlx_scrim,
+        humanPlayersOnField: humanPlayers(cont).length
       };
       if (fix) {
         const home = Number(window.ds_map_find_value(fix, 'home_team'));
@@ -205,12 +221,18 @@
         out.strengthGap = (strength(cont, null, oppId) - strength(cont, null, myId)).toFixed(1);
         out.threshold = THRESHOLD;
       }
-      // one test dummy to verify sprite/position rendering
+      // one test dummy: dump every render-related field so we can find the
+      // variable that drives its body texture
       const testId = trackedSpawn(cont, null, 1300, 300, []);
       if (testId != null) {
         const d = window.yyInst(null, null, testId);
-        out.testDummy = { id: testId, x: d && d.x, y: d && d.y, sprite: d && d.sprite_index };
-        try { window.instance_destroy(d); spawned = spawned.filter(i => i !== testId); } catch (_) {}
+        out.testDummy = { id: testId, x: d && d.x, y: d && d.y };
+        if (d) {
+          for (const k of Object.keys(d)) {
+            if (/spr|body|anim|index|depth|image/i.test(k)) out.testDummy[k] = d[k];
+          }
+        }
+        try { window.instance_destroy(d); } catch (_) {}
       } else out.testDummy = 'SPAWN FAILED';
       console.log('[fieldstorm] probe:', JSON.stringify(out));
       return out;
