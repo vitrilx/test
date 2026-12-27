@@ -11,11 +11,11 @@
  *   window.FieldStormTest()    — run the whole sequence right now
  *   window.FieldStormProbe()   — dump geometry + dummy render fields
  *   window.FieldStormCleanup() — despawn all storm fans
- * Stamp: window.FieldStorm = 'v8'
+ * Stamp: window.FieldStorm = 'v9'
  * ============================================================ */
 (() => {
   'use strict';
-  window.FieldStorm = 'v8';
+  window.FieldStorm = 'v9';
 
   const THRESHOLD = 6; // opponent-strength edge needed for an "upset"
   const STORM_MS = 16000;
@@ -92,7 +92,7 @@
   // Spawning fans with range 0,0 also silences the practice range-boxes and
   // the dummy's own wander oscillation (the glitchy movement).
   const fanIds = new Set();
-  const fanSprites = new Map(); // id -> body sprite
+  const fanSprites = new Map(); // id -> { spr, col } — spr_fans tinted winner color
   let fanTexReady = false;
   const patchFanTextures = () => {
     try {
@@ -101,9 +101,10 @@
       const wrapped = function (inst, spr) {
         try {
           if (inst && fanIds.has(String(inst.id))) {
-            const fs = fanSprites.get(String(inst.id));
-            if (fs != null) {
-              arguments[1] = fs;
+            const f = fanSprites.get(String(inst.id));
+            if (f && f.spr != null) {
+              arguments[1] = f.spr;   // spr_fans
+              arguments[8] = f.col;   // winner jersey color
               return native.apply(this, arguments);
             }
           }
@@ -120,14 +121,9 @@
     for (const m of movers) {
       try {
         if (!m.ref) continue;
-        const dx = m.tx - Number(m.ref.x), dy = m.ty - Number(m.ref.y);
-        const dist = Math.hypot(dx, dy);
-        if (dist > 30) {
-          m.ref.x = m.tx; m.ref.y = m.ty; // snap back (their AI may drag them)
-        } else {
-          m.ref.x = Number(m.ref.x) + (Math.random() * 2 - 1) * 1.2; // celebrate
-          m.ref.y = Number(m.ref.y) + (Math.random() * 2 - 1) * 0.9;
-        }
+        // hard hold: the cutscene owns the winning team's positions
+        m.ref.hspeed = 0; m.ref.vspeed = 0;
+        m.ref.x = m.tx; m.ref.y = m.ty;
       } catch (_) {}
     }
     for (const f of fans) {
@@ -199,6 +195,14 @@
       } catch (_) {}
     }
     patchFanTextures();
+    // winner jersey color — the game's own per-team colors (the roster dots
+    // use the exact same globals)
+    let fanColor = 16777215;
+    try {
+      const humanIsOffense = Number(cont.gmlpossession) === Number(cont.gmlhuman_team);
+      fanColor = humanIsOffense ? Number(window.global?.gmlc_offense) : Number(window.global?.gmlc_defense);
+      if (!Number.isFinite(fanColor) || fanColor <= 0) fanColor = 16777215;
+    } catch (_) {}
     // 1) CUTSCENE: the WINNING team TELEPORTS to a celebration huddle at
     //    midfield (instant, post-game cutscene style)
     let winners = 0;
@@ -210,9 +214,9 @@
         if (!!p.gmloffense !== humanIsOffense) continue; // winners only
         const ang = Math.random() * Math.PI * 2;
         const rad = 15 + Math.random() * 90;
-        const tx = MID.x + Math.cos(ang) * rad, ty = MID.y + Math.sin(ang) * rad * 0.7;
-        p.x = tx; p.y = ty; // teleport
-        movers.push({ ref: p, tx, ty });
+        p.x = MID.x + Math.cos(ang) * rad; // teleport now
+        p.y = MID.y + Math.sin(ang) * rad * 0.7;
+        movers.push({ ref: p, tx: p.x, ty: p.y });
         winners++;
       }
     } catch (_) {}
@@ -230,12 +234,12 @@
           const y = top ? 100 + Math.random() * 40 : 470 + Math.random() * 40;
           const ang = Math.random() * Math.PI * 2;
           const rad = 170 + Math.random() * 120; // outside the huddle
-          const id = trackedSpawn(cont, other, x, y, sprites);
+          const id = trackedSpawn(cont, other, x, y, []);
           if (id != null) {
             fans.push({ id, tx: MID.x + Math.cos(ang) * rad, ty: MID.y + Math.sin(ang) * rad * 0.6 });
             const sid = String(id);
             fanIds.add(sid);
-            if (sprites.length) fanSprites.set(sid, sprites[Math.floor(Math.random() * sprites.length)]);
+            fanSprites.set(sid, { spr: 0x0100007C, col: fanColor }); // spr_fans + winner color
           }
         }
       } catch (e) { console.warn('[fieldstorm]', e); }
@@ -243,7 +247,7 @@
     };
     spawnBatch();
     try { if (typeof window.gml_Script_s_sound_audience_fg === 'function') window.gml_Script_s_sound_audience_fg(cont, other); } catch (_) {}
-    console.log('[fieldstorm] cutscene: ' + winners + ' winners to midfield, ' + FAN_COUNT + ' fans incoming (' + (fanTexReady ? 'textured' : 'dummy textures') + ')');
+    console.log('[fieldstorm] cutscene: ' + winners + ' winners to midfield, ' + FAN_COUNT + ' fans in team colors #' + fanColor.toString(16) + ' (' + (fanTexReady ? 'spr_fans' : 'fallback') + ')');
     if (steerTimer) clearInterval(steerTimer);
     steerTimer = setInterval(steerAll, 70);
     const started = Date.now();
