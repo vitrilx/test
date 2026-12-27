@@ -97,6 +97,7 @@
         const spd = h ? Math.hypot(Number(h.hspeed) || 0, Number(h.vspeed) || 0) : 0;
         inst.gmldirec = dir;
         inst.gmldragdist = Math.min(100, drag);
+        inst.gmlvelocity = Math.min(Math.min(100, drag), Number(h && h.gmlmy_throw_power) || 60);
         inst.gmlxtouch = downX;
         inst.gmlytouch = downY;
         if (h) h.gmlqb_rushing = false; // passer posture for the throw
