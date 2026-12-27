@@ -38,6 +38,7 @@
     let downX = 0, downY = 0; // where the scramble touch started
     let aimPressAt = 0; // when the aim press started (tap-throw vs cancel)
     let lastPopZ = 0; // current bounce energy in the chain
+    let runCarry = null; // run momentum captured at plant — keeps the QB moving while he aims
     const setRunningPlay = v => {
       try {
         const l = window.GetWithArray(window.YYASSET_REF ? window.YYASSET_REF(0x00000069) : null);
@@ -134,6 +135,8 @@
     const plantQB = inst => {
       holders(inst).forEach(h => {
         if (Number(h?.gmlposition) !== 2) return;
+        // capture the run vector FIRST — the throw window must never freeze him
+        runCarry = { x: Number(h.hspeed) || 0, y: Number(h.vspeed) || 0 };
         h.gmlqb_rushing = false;
         h.gmlposition = 1;
         // Throw on the run: keep momentum (no hard plant, no anim reset).
@@ -191,6 +194,28 @@
         if (h2hBusy()) return nativeBall.apply(this, arguments);
         const st = inst ? Number(inst.gmlstate) : -1;
         if (st !== 5 && st !== 1 && st !== 2) { armWasDown = false; tapReverted = false; aimWasDown = false; runAim = false; }
+        // Throw-on-the-run movement: never freeze the QB while he's in the
+        // throw window (the native aim states stop the runner — that's the
+        // "have to STOP entirely to throw" bug). Joystick steers live;
+        // otherwise keep the captured run momentum.
+        if (runAim && (st === 1 || st === 2)) {
+          try {
+            const hm = holders(inst)[0];
+            if (hm) {
+              const JS = window.RBJoystick;
+              if (JS && JS.active) {
+                const rad = (Number(JS.angle) || 0) * Math.PI / 180;
+                const spd = runCarry ? Math.hypot(runCarry.x, runCarry.y) : 2.5;
+                hm.hspeed = Math.cos(rad) * spd * (Number(JS.force) || 1);
+                hm.vspeed = Math.sin(rad) * spd * (Number(JS.force) || 1);
+                runCarry = { x: hm.hspeed, y: hm.vspeed };
+              } else if (runCarry) {
+                hm.hspeed = runCarry.x;
+                hm.vspeed = runCarry.y;
+              }
+            }
+          } catch (_) {}
+        }
         if (st === 5 && scramblingQB(inst)) {
           runAim = false;
           aimWasDown = false; // tuck path jumps 1->5 without a non-aim frame
@@ -323,6 +348,7 @@
             return threw ? r2 : r;
           }
           if (Number(inst.gmlstate) === 3) {
+            runCarry = null;
             applyScatter(inst, spd);
             // Ball is in the air: keep "passing play" ONLY for the flight so a
             // catch counts as a completion. The moment the ball leaves state 3
@@ -369,11 +395,22 @@
         if (!h2hBusy() && inst && inst.gmloffense) {
           const b = ballInst();
           const H = b && holders(b)[0];
+          // QB in the throw window: his movement is handled in the ball
+          // wrapper (momentum / joystick) — no AI steering, no auto-run.
+          if (runAim && H && (H === inst || (inst && H.id === inst.id)) &&
+              (Number(b.gmlstate) === 1 || Number(b.gmlstate) === 2)) return;
           const scrambleLive = b && Number(b.gmlstate) === 5 && H &&
             Number(H.gmlposition) === 2 && H.gmlqb_rushing;
           if (scrambleLive) {
             if (H === inst || (inst && H.id === inst.id)) {
-              // the scrambling QB: touch steering
+              // the scrambling QB: joystick steering first (on-screen stick),
+              // then touch steering
+              const JS = window.RBJoystick;
+              if (JS && JS.active) {
+                inst.gmljdir = JS.angle;
+                inst.gmljforce = Math.min(1, Math.max(0.4, JS.force || 1));
+                return; // steering — skip the straight-line auto-run AI
+              }
               if (!window.global?.gmlgamepad &&
                   typeof window.mouse_check_button === 'function' && window.mouse_check_button(1) &&
                   typeof window.g_pBuiltIn?.get_mouse_x === 'function') {
@@ -409,6 +446,6 @@
     }
     window.gml_Script_s_update_ball = wrappedBall;
     if (wrappedDest) window.gml_Script_s_get_destination = wrappedDest;
-    window.ScrambleFix = 'v21';
+    window.ScrambleFix = 'v23';
   }, 500);
 })();
