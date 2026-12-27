@@ -10,11 +10,11 @@
  *    (they ride on the same per-frame field render), tinted with
  *    the winner's jersey color, sprinting in from both sidelines
  * Hook: s_end_match + a draw_sprite_ext overlay (spr_field anchor).
- * Stamp: window.FieldStorm = 'v11'
+ * Stamp: window.FieldStorm = 'v12'
  * ============================================================ */
 (() => {
   'use strict';
-  window.FieldStorm = 'v11';
+  window.FieldStorm = 'v12';
 
   const THRESHOLD = 6; // opponent-strength edge needed for an "upset"
   const STORM_MS = 16000;
@@ -27,6 +27,7 @@
   let active = false; // cutscene live
   let fanColor = 16777215;
   let forceNext = false; // FieldStormTest: next end_match plays the cutscene no matter what
+  let suppressHook = false; // the test's own delayed end must not re-trigger
   let fans = []; // { x, y, tx, ty } — pure data, no instances
   let winners = new Map(); // player id -> { tx, ty } — draw-shift targets
   let cleanupTimer = null;
@@ -86,14 +87,18 @@
       if (Number.isFinite(c) && c > 0) fanColor = c; else fanColor = 16777215;
     } catch (_) { fanColor = 16777215; }
     // winners: assign midfield huddle spots (draw-shift targets — the real
-    // players stay wherever they are)
+    // players stay wherever they are). Fallbacks: if the possession-based
+    // filter matches nobody (possession flips during the end sequence), use
+    // the offense players; then all players.
     let n = 0;
     try {
-      const humanIsOffense = Number(cont.gmlpossession) === Number(cont.gmlhuman_team);
       const list = window.GetWithArray(window.YYASSET_REF ? window.YYASSET_REF(0x0000006c) : null) || [];
-      for (const p of list) {
-        if (!p || p.id == null) continue;
-        if (!!p.gmloffense !== humanIsOffense) continue;
+      const alive = list.filter(p => p && p.id != null);
+      const humanIsOffense = Number(cont.gmlpossession) === Number(cont.gmlhuman_team);
+      let pool = alive.filter(p => !!p.gmloffense === humanIsOffense);
+      if (!pool.length) pool = alive.filter(p => !!p.gmloffense);
+      if (!pool.length) pool = alive;
+      for (const p of pool) {
         const ang = Math.random() * Math.PI * 2;
         const rad = 15 + Math.random() * 90;
         winners.set(String(p.id), {
@@ -148,10 +153,26 @@
       const cont = first(window.YYASSET_REF ? window.YYASSET_REF(0x00000069) : null);
       const master = first(window.YYASSET_REF ? window.YYASSET_REF(0x00000062) : null);
       if (!cont || !master) { console.log('[fieldstorm] no match room open'); return; }
-      if (typeof window.gml_Script_s_end_match !== 'function') { console.log('[fieldstorm] game still loading'); return; }
       endCutscene();
-      forceNext = true; // the hook will force the cutscene on this end
-      window.gml_Script_s_end_match(cont, null, 1); // end the game instantly (win)
+      startCutscene(cont); // cutscene plays on the field NOW
+      // when it finishes: settle the ball, then end the game (results screen)
+      setTimeout(() => {
+        try {
+          forceNext = false;
+          suppressHook = true; // no second cutscene — just end it
+          try {
+            const ball = first(window.GetWithArray(window.global ? window.global.gmlmaster_ball : null));
+            if (ball) {
+              ball.gmlholder = -4;
+              ball.gmlstate = 7;
+              ball.gmlvelocity = 0;
+              ball.gmlzvel = 0;
+            }
+          } catch (_) {}
+          window.gml_Script_s_end_match(cont, null, 1);
+          suppressHook = false;
+        } catch (e) { console.warn('[fieldstorm]', e); }
+      }, STORM_MS);
     } catch (e) { console.warn('[fieldstorm]', e); }
   };
 
@@ -241,6 +262,7 @@
 
     window.gml_Script_s_end_match = function (inst, other, result) {
       try {
+        if (suppressHook) return nativeEnd.apply(this, arguments);
         const cont = first(window.YYASSET_REF ? window.YYASSET_REF(0x00000069) : null);
         const master = first(window.YYASSET_REF ? window.YYASSET_REF(0x00000062) : null);
         if (cont && master && Number(result) === 1) {
