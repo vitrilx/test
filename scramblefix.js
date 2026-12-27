@@ -392,42 +392,66 @@
     const nativeDest = window.gml_Script_s_get_destination;
     const wrappedDest = typeof nativeDest === 'function' ? function (inst, other) {
       try {
-        if (!h2hBusy() && inst && inst.gmloffense) {
+        if (!h2hBusy() && inst) {
           const b = ballInst();
+          const st = b ? Number(b.gmlstate) : -1;
           const H = b && holders(b)[0];
-          // QB in the throw window: his movement is handled in the ball
-          // wrapper (momentum / joystick) — no AI steering, no auto-run.
-          if (runAim && H && (H === inst || (inst && H.id === inst.id)) &&
-              (Number(b.gmlstate) === 1 || Number(b.gmlstate) === 2)) return;
-          const scrambleLive = b && Number(b.gmlstate) === 5 && H &&
-            Number(H.gmlposition) === 2 && H.gmlqb_rushing;
-          if (scrambleLive) {
-            if (H === inst || (inst && H.id === inst.id)) {
-              // the scrambling QB: joystick steering first (on-screen stick),
-              // then touch steering
-              const JS = window.RBJoystick;
-              if (JS && JS.active) {
-                inst.gmljdir = JS.angle;
-                inst.gmljforce = Math.min(1, Math.max(0.4, JS.force || 1));
-                return; // steering — skip the straight-line auto-run AI
-              }
-              if (!window.global?.gmlgamepad &&
-                  typeof window.mouse_check_button === 'function' && window.mouse_check_button(1) &&
-                  typeof window.g_pBuiltIn?.get_mouse_x === 'function') {
-                const mx = window.g_pBuiltIn.get_mouse_x(), my = window.g_pBuiltIn.get_mouse_y();
-                const d = pt_dist(inst.x, inst.y, mx, my);
-                if (d > 12) {
-                  inst.gmljdir = pt_dir(inst.x, inst.y, mx, my);
-                  inst.gmljforce = Math.min(1, Math.max(0.4, d / 40));
+          if (inst.gmloffense) {
+            // QB in the throw window: his movement is handled in the ball
+            // wrapper (momentum / joystick) — no AI steering, no auto-run.
+            if (runAim && H && (H === inst || (inst && H.id === inst.id)) &&
+                (st === 1 || st === 2)) return;
+            const scrambleLive = b && st === 5 && H &&
+              Number(H.gmlposition) === 2 && H.gmlqb_rushing;
+            if (scrambleLive) {
+              if (H === inst || (inst && H.id === inst.id)) {
+                // the scrambling QB: joystick steering first (on-screen stick),
+                // then touch steering
+                const JS = window.RBJoystick;
+                if (JS && JS.active) {
+                  inst.gmljdir = JS.angle;
+                  inst.gmljforce = Math.min(1, Math.max(0.4, JS.force || 1));
                   return; // steering — skip the straight-line auto-run AI
                 }
+                if (!window.global?.gmlgamepad &&
+                    typeof window.mouse_check_button === 'function' && window.mouse_check_button(1) &&
+                    typeof window.g_pBuiltIn?.get_mouse_x === 'function') {
+                  const mx = window.g_pBuiltIn.get_mouse_x(), my = window.g_pBuiltIn.get_mouse_y();
+                  const d = pt_dist(inst.x, inst.y, mx, my);
+                  if (d > 12) {
+                    inst.gmljdir = pt_dir(inst.x, inst.y, mx, my);
+                    inst.gmljforce = Math.min(1, Math.max(0.4, d / 40));
+                    return; // steering — skip the straight-line auto-run AI
+                  }
+                }
+              } else {
+                // teammates: keep the pass-play route AI instead of converging
+                // on the QB (s_received_AI_new would delete their route paths
+                // and turn everyone into blockers).
+                const aimAI = window.gml_Script_s_aim_AI_offense;
+                if (typeof aimAI === 'function') return aimAI.call(this, inst, other);
               }
-            } else {
-              // teammates: keep the pass-play route AI instead of converging
-              // on the QB (s_received_AI_new would delete their route paths
-              // and turn everyone into blockers).
-              const aimAI = window.gml_Script_s_aim_AI_offense;
-              if (typeof aimAI === 'function') return aimAI.call(this, inst, other);
+            }
+          } else if (b) {
+            // DEFENSE — two realism fixes:
+            // 1) D-line pass rush: while the QB still holds the ball, push the
+            //    rush force past the native 1.0 cap (accel scales with jforce)
+            //    so pressure arrives like a real pass rush.
+            if (Number(inst.gmlposition) === 6 && (st === 0 || st === 1 || st === 2 || st === 5)) {
+              const r = nativeDest.apply(this, arguments); // native sets the beeline
+              try { inst.gmljforce = 1.28; } catch (_) {}
+              return r;
+            }
+            // 2) scramble coverage: on a scramble the native sends EVERY
+            //    defender to the QB (s_received_AI_new), leaving 4 WRs wide
+            //    open deep. Far DBs/safeties/LBs keep running their coverage
+            //    instead; only defenders near the carrier switch to pursuit.
+            if ((st === 5 || st === 9) && H && Number(inst.gmlposition) >= 7) {
+              const dCarrier = pt_dist(inst.x, inst.y, Number(H.x), Number(H.y));
+              if (dCarrier > 240) {
+                const ai = window.gml_Script_s_aim_AI_defense;
+                if (typeof ai === 'function') return ai.call(this, inst, other);
+              }
             }
           }
         }
@@ -446,6 +470,6 @@
     }
     window.gml_Script_s_update_ball = wrappedBall;
     if (wrappedDest) window.gml_Script_s_get_destination = wrappedDest;
-    window.ScrambleFix = 'v23';
+    window.ScrambleFix = 'v24';
   }, 500);
 })();
