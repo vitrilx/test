@@ -77,6 +77,13 @@
         h.gmlqb_rushing = false;
         h.gmlposition = 1;
         // Throw on the run: keep momentum (no hard plant, no anim reset).
+        // From here it's a passing play — otherwise the landing resolves as
+        // a runner fumble.
+        try {
+          const l = window.GetWithArray(window.YYASSET_REF ? window.YYASSET_REF(0x00000069) : null);
+          const cont = l && l.length ? l[0] : null;
+          if (cont) cont.gmlrunning_play = false;
+        } catch (_) {}
         runAim = true;
       });
       inst.gmllast_touched_by = inst.gmlholder;
@@ -108,6 +115,13 @@
         const power = Number(h.gmlmy_throw_power);
         inst.gmlvelocity = isFinite(power) && power > 0 ? inst.gmldragdist * power : inst.gmldragdist;
         inst.gmlzvel = inst.gmlvelocity * 0.35;
+        // Mark the play as PASSING so the engine resolves the landing as a
+        // pass (incomplete/completion + stats) instead of a runner fumble.
+        try {
+          const l = window.GetWithArray(window.YYASSET_REF ? window.YYASSET_REF(0x00000069) : null);
+          const cont = l && l.length ? l[0] : null;
+          if (cont) cont.gmlrunning_play = false;
+        } catch (_) {}
         if (typeof window.gml_Script_s_throw_ball === 'function') {
           window.gml_Script_s_throw_ball(inst, other);
           return spd;
@@ -152,6 +166,7 @@
               if (spd != null) {
                 applyRunScatter(inst, spd);
                 runAim = false;
+                armWasDown = false; // early return skips the bookkeeping below
                 return; // ball away — skip the native run path this frame
               }
             } else if (elapsed < 300 && drag < 80) {
@@ -275,6 +290,6 @@
     }
     window.gml_Script_s_update_ball = wrappedBall;
     if (wrappedDest) window.gml_Script_s_get_destination = wrappedDest;
-    window.ScrambleFix = 'v11';
+    window.ScrambleFix = 'v12';
   }, 500);
 })();
