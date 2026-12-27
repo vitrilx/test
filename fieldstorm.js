@@ -11,11 +11,11 @@
  *   window.FieldStormTest()    — run the whole sequence right now
  *   window.FieldStormProbe()   — dump geometry + dummy render fields
  *   window.FieldStormCleanup() — despawn all storm fans
- * Stamp: window.FieldStorm = 'v7'
+ * Stamp: window.FieldStorm = 'v8'
  * ============================================================ */
 (() => {
   'use strict';
-  window.FieldStorm = 'v7';
+  window.FieldStorm = 'v8';
 
   const THRESHOLD = 6; // opponent-strength edge needed for an "upset"
   const STORM_MS = 16000;
@@ -119,7 +119,15 @@
   const steerAll = () => {
     for (const m of movers) {
       try {
-        if (m.ref) step(m.ref, m.tx, m.ty, 2.6); // players jog
+        if (!m.ref) continue;
+        const dx = m.tx - Number(m.ref.x), dy = m.ty - Number(m.ref.y);
+        const dist = Math.hypot(dx, dy);
+        if (dist > 30) {
+          m.ref.x = m.tx; m.ref.y = m.ty; // snap back (their AI may drag them)
+        } else {
+          m.ref.x = Number(m.ref.x) + (Math.random() * 2 - 1) * 1.2; // celebrate
+          m.ref.y = Number(m.ref.y) + (Math.random() * 2 - 1) * 0.9;
+        }
       } catch (_) {}
     }
     for (const f of fans) {
@@ -171,17 +179,28 @@
   window.FieldStormCleanup = cleanup;
 
   const storm = (cont, other) => {
-    // a few player body sprites for variety
+    // fan textures: copy the sprite_index of REAL players on the field —
+    // those are guaranteed-drawable (the player Draw renders them directly).
+    // s_spr_from_bt refs proved undrawable (invisible fans in v7).
     const sprites = [];
     try {
-      for (const spr of [0x01000040, 0x01000043, 0x01000032]) {
-        const bt = Math.floor(Math.random() * 5);
-        const s = window.gml_Script_s_spr_from_bt ? window.gml_Script_s_spr_from_bt(cont, other, spr, bt) : null;
-        if (s != null && s !== -4) sprites.push(s);
+      const list = window.GetWithArray(window.YYASSET_REF ? window.YYASSET_REF(0x0000006c) : null) || [];
+      for (const p of list) {
+        if (p && p.sprite_index != null && p.sprite_index !== -4 && !sprites.includes(p.sprite_index)) sprites.push(p.sprite_index);
       }
     } catch (_) {}
+    if (!sprites.length) {
+      try {
+        for (const spr of [0x01000040, 0x01000043, 0x01000032]) {
+          const bt = Math.floor(Math.random() * 5);
+          const s = window.gml_Script_s_spr_from_bt ? window.gml_Script_s_spr_from_bt(cont, other, spr, bt) : null;
+          if (s != null && s !== -4) sprites.push(s);
+        }
+      } catch (_) {}
+    }
     patchFanTextures();
-    // 1) CUTSCENE: the WINNING team jogs to a celebration huddle at midfield
+    // 1) CUTSCENE: the WINNING team TELEPORTS to a celebration huddle at
+    //    midfield (instant, post-game cutscene style)
     let winners = 0;
     try {
       const humanIsOffense = Number(cont.gmlpossession) === Number(cont.gmlhuman_team);
@@ -191,7 +210,9 @@
         if (!!p.gmloffense !== humanIsOffense) continue; // winners only
         const ang = Math.random() * Math.PI * 2;
         const rad = 15 + Math.random() * 90;
-        movers.push({ ref: p, tx: MID.x + Math.cos(ang) * rad, ty: MID.y + Math.sin(ang) * rad * 0.7 });
+        const tx = MID.x + Math.cos(ang) * rad, ty = MID.y + Math.sin(ang) * rad * 0.7;
+        p.x = tx; p.y = ty; // teleport
+        movers.push({ ref: p, tx, ty });
         winners++;
       }
     } catch (_) {}
