@@ -14,22 +14,23 @@
  * ============================================================ */
 (() => {
   'use strict';
-  window.FieldStorm = 'v13';
+  window.FieldStorm = 'v14';
 
   const THRESHOLD = 6; // opponent-strength edge needed for an "upset"
   const STORM_MS = 16000;
   const FAN_COUNT = 200;
-  // The game's own crowd FAN FIGURES (the stands crowd lines use these —
-  // gmlcheer1/2/3, see the controller's matchob setup).
-  const REF_CHEER = [0x0100011d, 0x0100012b, 0x01000031];
+  // A real field rush: a mixed crowd in everyday clothes — coaches, the
+  // band (trumpet/sax/flute/drum), cheerleaders. Natural sprite colors,
+  // no tint.
+  const REF_FAN_SPRITES = [0x01000020, 0x010000d3, 0x010000d4, 0x010000d5, 0x010000d6, 0x010000ec, 0x010000f5, 0x01000124, 0x01000154, 0x01000031];
   const MID = { x: 1300, y: 300 }; // middle of the field (x 100–2500, y 132–468)
 
   let active = false; // cutscene live
-  let fanColor = 16777215;
   let forceNext = false; // FieldStormTest: next end_match plays the cutscene no matter what
   let suppressHook = false; // the test's own delayed end must not re-trigger
-  let fans = []; // { x, y, tx, ty } — pure data, no instances
+  let fans = []; // { x, y, tx, ty, spr } — pure data, no instances
   let winners = new Map(); // player id -> { tx, ty } — draw-shift targets
+  let losers = new Set(); // player ids — skipped in draws (cleared the field)
   let cleanupTimer = null;
   let steerTimer = null;
 
@@ -78,29 +79,6 @@
   window.FieldStormCleanup = endCutscene;
 
   const startCutscene = cont => {
-    // winner jersey color: resolve the HUMAN team's real primary color via
-    // its team map uid -> the crowd palette (the possession-based gmlc_
-    // globals flip with possession, so they're only a fallback).
-    try {
-      let color = null;
-      const myMap = cont.gmlteam ? cont.gmlteam[Number(cont.gmlhuman_team)] : null;
-      const uid = myMap && myMap !== -4 ? Number(window.ds_map_find_value ? window.ds_map_find_value(myMap, 'uid') : NaN) : NaN;
-      if (Number.isFinite(uid)) {
-        const pal = window.rb_crowd_palette;
-        if (pal && pal[uid] && pal[uid][0] != null) color = Number(pal[uid][0]);
-        if (color == null || !Number.isFinite(color)) {
-          const hud = window.rb_hud_lookup_primary_rgb;
-          if (hud && hud[uid] != null) color = Number(hud[uid]);
-        }
-      }
-      if (color == null || !Number.isFinite(color) || color <= 0) {
-        const humanIsOffense = Number(cont.gmlpossession) === Number(cont.gmlhuman_team);
-        const c = humanIsOffense ? Number(window.global && window.global.gmlc_offense)
-                                 : Number(window.global && window.global.gmlc_defense);
-        if (Number.isFinite(c) && c > 0) color = c;
-      }
-      fanColor = color != null && Number.isFinite(color) && color > 0 ? color : 16777215;
-    } catch (_) { fanColor = 16777215; }
     // winners: assign midfield huddle spots (draw-shift targets — the real
     // players stay wherever they are). Fallbacks: if the possession-based
     // filter matches nobody (possession flips during the end sequence), use
@@ -122,6 +100,9 @@
         });
         n++;
       }
+      for (const p of alive) {
+        if (!winners.has(String(p.id))) losers.add(String(p.id)); // clear the field
+      }
     } catch (_) {}
     // fans: spawn on the sidelines (pure data), sprint to a ring around the
     // huddle — wide enough to stay outside the players
@@ -132,14 +113,13 @@
       const rad = 180 + Math.random() * 110;
       fans.push({
         x, y,
-        spr: CHEER.length ? CHEER[Math.floor(Math.random() * CHEER.length)] : null,
+        spr: FANS.length ? FANS[Math.floor(Math.random() * FANS.length)] : null,
         tx: MID.x + Math.cos(ang) * rad,
         ty: MID.y + Math.sin(ang) * rad * 0.6
       });
     }
     active = true;
-    console.log('[fieldstorm] cutscene live: ' + n + ' winners drawn at midfield, ' + FAN_COUNT + ' fans in #' +
-      fanColor.toString(16) + ' (overlay — nothing simulated)');
+    console.log('[fieldstorm] cutscene live: ' + n + ' winners drawn at midfield, ' + FAN_COUNT + ' fans (mixed crowd, no tint), losers cleared');
     if (steerTimer) clearInterval(steerTimer);
     steerTimer = setInterval(() => {
       for (const f of fans) {
@@ -150,8 +130,33 @@
           f.x += (dx / dist) * s;
           f.y += (dy / dist) * s;
         } else {
-          f.x += (Math.random() * 2 - 1) * 1.6; // mill around
-          f.y += (Math.random() * 2 - 1) * 1.2;
+          f.x += (Math.random() * 2 - 1) * 1.2; // mill around
+          f.y += (Math.random() * 2 - 1) * 0.9;
+        }
+      }
+      // separation: grid buckets, push overlapping fans apart (no phasing)
+      const grid = new Map();
+      for (const f of fans) {
+        const key = (f.x >> 4) + ',' + (f.y >> 4);
+        let a = grid.get(key);
+        if (!a) grid.set(key, (a = []));
+        a.push(f);
+      }
+      for (const f of fans) {
+        const cx = f.x >> 4, cy = f.y >> 4;
+        for (let gx = cx - 1; gx <= cx + 1; gx++) for (let gy = cy - 1; gy <= cy + 1; gy++) {
+          const a = grid.get(gx + ',' + gy);
+          if (!a) continue;
+          for (const o of a) {
+            if (o === f) continue;
+            const ddx = f.x - o.x, ddy = f.y - o.y;
+            const d2 = ddx * ddx + ddy * ddy;
+            if (d2 < 144 && d2 > 0.01) { // min ~12px apart
+              const d = Math.sqrt(d2), push = (12 - d) * 0.25;
+              const px = (ddx / d) * push, py = (ddy / d) * push;
+              f.x += px; f.y += py; o.x -= px; o.y -= py;
+            }
+          }
         }
       }
     }, 70);
@@ -205,8 +210,7 @@
         scores: 'human ' + ts[ht] + ' vs ' + ts[ht ? 0 : 1],
         myTeamId: myId,
         active,
-        winnersTracked: winners.size,
-        fanColor: '#' + fanColor.toString(16)
+        winnersTracked: winners.size
       };
       if (fix) {
         const home = Number(window.ds_map_find_value(fix, 'home_team'));
@@ -229,34 +233,38 @@
   //   1. on the field-sprite draw (every frame), paint the fan crowd after it
   //   2. shift the winning players' draws to their midfield huddle spots
   let overlayReady = false;
-  let H_FIELD = null, CHEER = [];
+  let FANS = []; // resolved fan-figure sprite handles
   const patchOverlay = () => {
     try {
       if (typeof window.draw_sprite_ext !== 'function' || window.draw_sprite_ext.__fanPatched) return;
       const native = window.draw_sprite_ext;
       // resolve the runtime handles once (raw refs are not what draws get)
       if (typeof window.YYASSET_REF === 'function') {
-        H_FIELD = window.YYASSET_REF(0x01000001);
-        CHEER = REF_CHEER.map(r => window.YYASSET_REF(r));
+        FANS = REF_FAN_SPRITES.map(r => window.YYASSET_REF(r));
       }
+      const H_FIELD = typeof window.YYASSET_REF === 'function' ? window.YYASSET_REF(0x01000001) : 0x01000001;
       const coField = typeof window.YYASSET_REF === 'function' ? window.YYASSET_REF(0x01000148) : 0x01000148;
       const wrapped = function (inst, spr) {
         try {
           if (active && inst) {
-            const isField = spr === H_FIELD || spr === coField;
-            // 1. shift winner players' draws to the huddle
-            const w = winners.get(String(inst.id));
+            const sid = String(inst.id);
+            if (losers.has(sid)) return; // losing team has cleared the field
+            const w = winners.get(sid);
             if (w) {
+              // shift winner players' draws to the huddle
               const dx = w.tx - Number(inst.x), dy = w.ty - Number(inst.y);
               arguments[3] = Number(arguments[3]) + dx;
               arguments[4] = Number(arguments[4]) + dy;
-            } else if (isField) {
-              // 2. field anchor → paint the crowd right after the field
-              const r = native.apply(this, arguments);
-              for (const f of fans) {
-                if (f.spr != null) native.call(this, inst, f.spr, 0, f.x, f.y, 2, 2, 0, fanColor, 1);
+            } else {
+              const isField = spr === H_FIELD || spr === coField;
+              if (isField) {
+                // field anchor → paint the crowd right after the field
+                const r = native.apply(this, arguments);
+                for (const f of fans) {
+                  if (f.spr != null) native.call(this, inst, f.spr, 0, f.x, f.y, 2, 2, 0, 16777215, 1);
+                }
+                return r;
               }
-              return r;
             }
           }
         } catch (_) {}
