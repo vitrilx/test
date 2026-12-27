@@ -22,7 +22,7 @@
     if(!meta.legacy)throw new Error("Missing compatibility game pack");
     meta=meta.legacy;
   }
-  const response=await fetch("/game-packs/"+meta.file);
+  const response=await fetch("game-packs/"+meta.file);
   if(!response.ok)throw new Error("Game pack unavailable");
   const bytes=new Uint8Array(await response.arrayBuffer());
   if(bytes.length!==meta.bytes||bytes.length<36||
