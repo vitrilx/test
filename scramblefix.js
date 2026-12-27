@@ -34,12 +34,26 @@
     let armWasDown = false, tapReverted = false, touchDownAt = 0, aimWasDown = false;
     let runAim = false; // aiming after a scramble tap — throws carry a speed penalty
     let flightRP = false; // running_play=false ONLY while our thrown ball is airborne
+    let incompleteBall = false, incompleteBallId = null; // grounded pass stays INCOMPLETE
     let downX = 0, downY = 0; // where the scramble touch started
     const setRunningPlay = v => {
       try {
         const l = window.GetWithArray(window.YYASSET_REF ? window.YYASSET_REF(0x00000069) : null);
         const cont = l && l.length ? l[0] : null;
         if (cont) cont.gmlrunning_play = v;
+      } catch (_) {}
+    };
+    // Convert a grounded pass from the native fumble rule (state 13) to a
+    // real INCOMPLETE (state 7). The movement code re-marks ANY non-6
+    // grounded ball with an offensive last-touch as 13 EVERY frame, so the
+    // wrapper keeps re-asserting 7 until the play ends.
+    const markIncomplete = inst => {
+      try {
+        inst.gmlstate = 7;
+        inst.gmlvelocity = 0;
+        inst.gmlzvel = 0;
+        incompleteBall = true;
+        incompleteBallId = inst.id;
       } catch (_) {}
     };
 
@@ -115,19 +129,23 @@
     // ---- ball update: throwing after scramble -------------------------
     const wrappedBall = function (inst, other) {
       try {
+        const st0 = inst ? Number(inst.gmlstate) : -1;
+        if (incompleteBall && st0 !== 7 && st0 !== 13 && st0 !== 3) {
+          incompleteBall = false; // play moved on (next snap / new result)
+          incompleteBallId = null;
+        }
+        if (incompleteBall && st0 === 13) {
+          markIncomplete(inst); // safety net: re-assert before this frame runs
+        }
         if (flightRP && inst && Number(inst.gmlstate) !== 3) {
           flightRP = false;
           if (Number(inst.gmlstate) === 13) {
             // Our thrown pass hit the turf inside the field. The native rule
             // marks ANY offense-grounded ball as a fumble (state 13, live
             // recovery scrum). A real incomplete is state 7 (the OOB path —
-            // message switch maps it to match_Incomplete, play dead, next
-            // down). Convert; keep running_play=false like a native pass.
-            try {
-              inst.gmlstate = 7;
-              inst.gmlvelocity = 0;
-              inst.gmlzvel = 0;
-            } catch (_) {}
+            // message switch maps it to match_Incomplete). Convert and keep
+            // running_play=false like a native pass.
+            markIncomplete(inst);
           } else {
             setRunningPlay(true); // caught/carried: hand resolution back to the run pipeline
           }
@@ -245,13 +263,28 @@
         // state 13 mid-call — convert before any recovery logic sees it.
         if (flightRP && inst && Number(inst.gmlstate) === 13) {
           flightRP = false;
+          markIncomplete(inst);
+        }
+      } catch (_) {}
+      return r;
+    };
+
+    // The movement step re-marks grounded offensive balls as 13 every frame
+    // (its guard only excludes state 6). Re-assert the incomplete AFTER each
+    // movement call so no recovery logic or pipeline ever sees the revert.
+    const nativeMove = window.gml_Script_s_update_ball_movement;
+    const wrappedMove = typeof nativeMove === 'function' ? function (inst, other) {
+      const r = nativeMove.apply(this, arguments);
+      try {
+        if (incompleteBall && inst && inst.id === incompleteBallId && Number(inst.gmlstate) === 13) {
           inst.gmlstate = 7;
           inst.gmlvelocity = 0;
           inst.gmlzvel = 0;
         }
       } catch (_) {}
       return r;
-    };
+    } : null;
+    if (wrappedMove) window.gml_Script_s_update_ball_movement = wrappedMove;
 
     // ---- destination AI: touch steering while scrambling ---------------
     const nativeDest = window.gml_Script_s_get_destination;
@@ -295,10 +328,11 @@
         if (f === nativeBall) scripts[i] = wrappedBall;
         if (wrappedDest && f === nativeDest) scripts[i] = wrappedDest;
         if (nativeQbRun && f === nativeQbRun) scripts[i] = wrappedQbRun;
+        if (wrappedMove && f === nativeMove) scripts[i] = wrappedMove;
       });
     }
     window.gml_Script_s_update_ball = wrappedBall;
     if (wrappedDest) window.gml_Script_s_get_destination = wrappedDest;
-    window.ScrambleFix = 'v17';
+    window.ScrambleFix = 'v18';
   }, 500);
 })();
