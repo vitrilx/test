@@ -48,7 +48,7 @@
       } catch (e) { console.warn('[careerfix]', e); }
       return interested.apply(this, arguments);
     };
-    window.CareerFix = 'v9';
+    window.CareerFix = 'v10';
     clearInterval(wait);
   }, 500);
 })();
@@ -88,7 +88,9 @@
     const kill = [];
     for (let i = 0; i < size; i++) {
       const q = value(i);
-      if (!q || typeof q !== 'object') continue;
+      // Roster entries are NUMERIC ds_map ids at runtime (not JS objects).
+      if (q == null || q === -4) continue;
+      if (typeof q === 'number' && !window.ds_exists(q, 1)) continue;
       const key = fingerprint(q);
       const prev = kept.get(key);
       if (prev === undefined) { kept.set(key, i); continue; }
@@ -101,7 +103,7 @@
     if (kill.length) {
       try {
         const d = document.createElement('div');
-        d.textContent = 'careerfix v9: removed ' + kill.length + ' duplicate player cards. Your roster is repaired.';
+        d.textContent = 'careerfix v10: removed ' + kill.length + ' duplicate player cards. Your roster is repaired.';
         d.style.cssText = 'position:fixed;left:10%;right:10%;top:12px;z-index:2147483647;background:#000d;color:#fff;border:2px solid #fff;padding:10px;font:14px sans-serif;text-align:center';
         document.body.append(d);
         setTimeout(() => d.remove(), 8000);
@@ -226,7 +228,7 @@
         let mine = false;
         for (let i = 0; i < size; i++) {
           const fix = window.ds_list_find_value(list, i);
-          if (!fix || typeof fix !== 'object') continue;
+          if (fix == null || fix === -4) continue;
           const away = window.ds_map_find_value(fix, 'away_team');
           const home = window.ds_map_find_value(fix, 'home_team');
           if (Number(away) === Number(m.gmlmyteam_id) || Number(home) === Number(m.gmlmyteam_id)) { mine = true; break; }
