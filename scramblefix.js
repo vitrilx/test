@@ -36,6 +36,8 @@
     let flightRP = false; // running_play=false ONLY while our thrown ball is airborne
     let incompleteBall = false, incompleteBallId = null; // grounded pass stays INCOMPLETE
     let downX = 0, downY = 0; // where the scramble touch started
+    let aimPressAt = 0; // when the aim press started (tap-throw vs cancel)
+    let lastPopZ = 0; // current bounce energy in the chain
     const setRunningPlay = v => {
       try {
         const l = window.GetWithArray(window.YYASSET_REF ? window.YYASSET_REF(0x00000069) : null);
@@ -50,15 +52,46 @@
     const markIncomplete = inst => {
       try {
         inst.gmlstate = 7;
+        const zNow = Number(inst.gmlzvel) || 0;
         if (incompleteBallId !== inst.id) {
-          // First conversion: give the ball a real, small bounce instead of
-          // killing it mid-air (it pops up, drifts a touch, then dies where
-          // it lands). Re-asserts later leave velocities alone.
-          inst.gmlzvel = 2 + Math.random() * 1.5;
+          // First conversion: pop the ball up so it visibly lands and
+          // bounces instead of dying mid-air.
+          lastPopZ = 2 + Math.random() * 1.5;
+          inst.gmlzvel = lastPopZ;
           inst.gmlvelocity = (Number(inst.gmlvelocity) || 0) * 0.35;
+        } else if (zNow < -0.02 && lastPopZ >= 0.6) {
+          // Impact from a fall (zvel still negative at the re-mark) — next
+          // bounce in the chain: half the energy of the last one.
+          lastPopZ = lastPopZ * 0.5;
+          inst.gmlzvel = lastPopZ;
+          inst.gmlvelocity = (Number(inst.gmlvelocity) || 0) * 0.8;
+        } else if (zNow <= 0.1 && lastPopZ > 0 && lastPopZ < 0.6) {
+          // Out of energy — settle where it lies.
+          lastPopZ = 0;
+          inst.gmlzvel = 0;
+          inst.gmlvelocity = 0;
         }
         incompleteBall = true;
         incompleteBallId = inst.id;
+      } catch (_) {}
+    };
+    // Scatter for throws while moving: speed-scaled, softened by the QB's
+    // onTheRun talent (career builder, 1-99): a scrub QB sprays up to ~±7°
+    // at full sprint; a maxed one ~±2.7°.
+    const applyScatter = (inst, spd) => {
+      try {
+        if (!(spd > 0.3)) return;
+        let otr = 0;
+        try {
+          const C = window.RBC27Career, B = window.RBC27CareerBuilder;
+          if (C && B && C.inCareerSave()) {
+            const s = C.state(C.master());
+            otr = Number(B.effective(s, 0, 50)?.onTheRun) || 0;
+          }
+        } catch (_) {}
+        const soft = 1 - 0.6 * Math.max(0, Math.min(1, otr / 99));
+        inst.gmldirec = (Number(inst.gmldirec) || 0) +
+          (1.2 + spd * 1.1) * soft * (Math.random() * 2 - 1);
       } catch (_) {}
     };
 
@@ -170,7 +203,7 @@
           if (down && !armWasDown) { touchDownAt = Date.now(); downX = mx; downY = my; }
           if (!down && armWasDown) {
             const elapsed = Date.now() - touchDownAt;
-            if (elapsed < 300) {
+            if (elapsed < 450) {
               // QUICK RELEASE — enter aim mode without stopping (throw on the
               // run). Don't gate on s_can_throw — during a scramble the holder
               // is position 2, so can_throw always refuses (it demands
@@ -212,6 +245,7 @@
             inst.gmldragdist = 0;
             tapReverted = false;
             aimWasDown = true;
+            aimPressAt = Date.now();
           } else if (!down && aimWasDown) aimWasDown = false;
           if (tapReverted) {
             if (typeof window.gml_Script_s_update_ball_offset === 'function') {
@@ -250,30 +284,46 @@
           const r = nativeBall.apply(this, arguments);
           if (Number(inst.gmlstate) === 0) {
             // Native reverted a short/un-armed aim (state 1, dragdist < 20,
-            // finger up) to the frozen hold — turn it into a clean tuck.
-            try { window.gml_Script_s_qb_run(inst, other, true); } catch (_) {}
+            // finger up) to the frozen hold. A QUICK second gesture is a
+            // TAP-THROW at the tapped spot (smooth: tap arm, tap target);
+            // a slow one cancels → clean tuck.
+            const quick = aimPressAt && (Date.now() - aimPressAt) < 260;
+            let r2 = null, threw = false;
+            if (quick) {
+              try {
+                const h = holders(inst)[0];
+                const tx = Number(inst.gmlxtouch), ty = Number(inst.gmlytouch);
+                if (h && Number.isFinite(tx) && Number.isFinite(ty)) {
+                  // Synthesize a 60px slingshot drag ending at the tap point:
+                  // the native aims direc = point_direction(xtouch, ytouch,
+                  // mouse) + 180 → QB→target, dragdist 60 = pass power.
+                  const D = pt_dir(Number(h.x), Number(h.y), tx, ty) * Math.PI / 180;
+                  inst.gmlxtouch = tx + Math.cos(D) * 60;
+                  inst.gmlytouch = ty + Math.sin(D) * 60;
+                  inst.gmldirec = D * 180 / Math.PI; // native only sets direc on down frames
+                  inst.gmldragdist = 60;
+                  inst.gmlstate = 1; // back to aim so the release throws
+                  try { h.gmlposition = 1; } catch (_) {} // the revert tucked him
+                  try { window.gml_Script_s_update_ball_offset(inst, other); } catch (_) {}
+                  const spd2 = Math.hypot(Number(h.hspeed) || 0, Number(h.vspeed) || 0);
+                  r2 = nativeBall.call(this, inst, other);
+                  if (Number(inst.gmlstate) === 3) {
+                    applyScatter(inst, spd2);
+                    setRunningPlay(false);
+                    flightRP = true;
+                    threw = true;
+                  }
+                }
+              } catch (_) {}
+            }
+            if (!threw) {
+              try { window.gml_Script_s_qb_run(inst, other, true); } catch (_) {}
+            }
             runAim = false;
-            return r;
+            return threw ? r2 : r;
           }
           if (Number(inst.gmlstate) === 3) {
-            try {
-              if (spd > 0.3) {
-                // Scatter is speed-scaled and softened by the QB's onTheRun
-                // talent (career builder, 1-99): a scrub QB sprays up to
-                // ~±7° at full sprint; a maxed one up to ~±2.7°.
-                let otr = 0;
-                try {
-                  const C = window.RBC27Career, B = window.RBC27CareerBuilder;
-                  if (C && B && C.inCareerSave()) {
-                    const s = C.state(C.master());
-                    otr = Number(B.effective(s, 0, 50)?.onTheRun) || 0;
-                  }
-                } catch (_) {}
-                const soft = 1 - 0.6 * Math.max(0, Math.min(1, otr / 99));
-                const err = (1.2 + spd * 1.1) * soft * (Math.random() * 2 - 1);
-                inst.gmldirec = (Number(inst.gmldirec) || 0) + err;
-              }
-            } catch (_) {}
+            applyScatter(inst, spd);
             // Ball is in the air: keep "passing play" ONLY for the flight so a
             // catch counts as a completion. The moment the ball leaves state 3
             // (caught, landed, OOB), hand resolution back to the run-play
@@ -305,9 +355,7 @@
       const r = nativeMove.apply(this, arguments);
       try {
         if (incompleteBall && inst && inst.id === incompleteBallId && Number(inst.gmlstate) === 13) {
-          inst.gmlstate = 7;
-          inst.gmlvelocity = 0;
-          inst.gmlzvel = 0;
+          markIncomplete(inst); // bounce chain / settle — same logic everywhere
         }
       } catch (_) {}
       return r;
@@ -361,6 +409,6 @@
     }
     window.gml_Script_s_update_ball = wrappedBall;
     if (wrappedDest) window.gml_Script_s_get_destination = wrappedDest;
-    window.ScrambleFix = 'v20';
+    window.ScrambleFix = 'v21';
   }, 500);
 })();
