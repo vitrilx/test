@@ -390,6 +390,7 @@
 
     // ---- destination AI: touch steering while scrambling ---------------
     const nativeDest = window.gml_Script_s_get_destination;
+    const contRef = () => { try { return (window.GetWithArray(window.YYASSET_REF ? window.YYASSET_REF(0x00000069) : null) || [])[0] || null; } catch (_) { return null; } };
     const wrappedDest = typeof nativeDest === 'function' ? function (inst, other) {
       try {
         if (!h2hBusy() && inst) {
@@ -451,9 +452,27 @@
             if ((st === 5 || st === 9) && H) {
               const dCarrier = pt_dist(inst.x, inst.y, Number(H.x), Number(H.y));
               if (Number(inst.gmlposition) >= 7 && dCarrier > 240) {
-                // far DBs/LBs: keep covering their receiver
-                const ai = window.gml_Script_s_aim_AI_defense;
-                if (typeof ai === 'function') return ai.call(this, inst, other);
+                // Far DB/LB: the native pursuit NEVER covers receivers once the
+                // QB scrambles — it chases the carrier (and crawls at 0.1 while
+                // the ball is behind the LoS). Run explicit man coverage here:
+                // shadow the nearest non-carrier receiver, goal-side.
+                let best = null, bd = 1e9;
+                try {
+                  const players = window.GetWithArray(window.YYASSET_REF ? window.YYASSET_REF(0x0000006c) : null) || [];
+                  for (const o of players) {
+                    if (!o || o.gmloffense !== true || o.id === H.id) continue;
+                    const d = pt_dist(inst.x, inst.y, Number(o.x), Number(o.y));
+                    if (d < bd) { bd = d; best = o; }
+                  }
+                } catch (_) {}
+                if (best) {
+                  const dir = Number(contRef() ? contRef().gmldrivedir : 1) || 1;
+                  const tx = Number(best.x) + dir * 16; // deeper than the receiver
+                  const ty = Number(best.y);
+                  inst.gmljdir = pt_dir(inst.x, inst.y, tx, ty);
+                  inst.gmljforce = Math.min(1, Math.max(0.6, bd / 60));
+                  return;
+                }
               }
               const lead = Math.min(14, dCarrier / 12); // frames ahead
               const spreadX = ((Number(inst.id) * 37) % 61) - 30;
@@ -481,6 +500,6 @@
     }
     window.gml_Script_s_update_ball = wrappedBall;
     if (wrappedDest) window.gml_Script_s_get_destination = wrappedDest;
-    window.ScrambleFix = 'v27';
+    window.ScrambleFix = 'v28';
   }, 500);
 })();
