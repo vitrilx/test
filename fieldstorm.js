@@ -10,21 +10,23 @@
  *    (they ride on the same per-frame field render), tinted with
  *    the winner's jersey color, sprinting in from both sidelines
  * Hook: s_end_match + a draw_sprite_ext overlay (spr_field anchor).
- * Stamp: window.FieldStorm = 'v10'
+ * Stamp: window.FieldStorm = 'v11'
  * ============================================================ */
 (() => {
   'use strict';
-  window.FieldStorm = 'v10';
+  window.FieldStorm = 'v11';
 
   const THRESHOLD = 6; // opponent-strength edge needed for an "upset"
   const STORM_MS = 16000;
   const FAN_COUNT = 200;
-  const SPR_FIELD = 0x01000001, SPR_FIELD_CO = 0x01000148;
-  const SPR_FANS = 0x0100007C; // spr_fans (12x14 individual fan sprite)
+  // Sprite REFS — resolved to runtime handles via YYASSET_REF at patch time
+  // (the raw 0x010000xx numbers are NOT what draw calls receive).
+  const REF_FIELD = 0x01000001, REF_FIELD_CO = 0x01000148, REF_FANS = 0x0100007C;
   const MID = { x: 1300, y: 300 }; // middle of the field (x 100–2500, y 132–468)
 
   let active = false; // cutscene live
   let fanColor = 16777215;
+  let forceNext = false; // FieldStormTest: next end_match plays the cutscene no matter what
   let fans = []; // { x, y, tx, ty } — pure data, no instances
   let winners = new Map(); // player id -> { tx, ty } — draw-shift targets
   let cleanupTimer = null;
@@ -144,9 +146,12 @@
   window.FieldStormTest = () => {
     try {
       const cont = first(window.YYASSET_REF ? window.YYASSET_REF(0x00000069) : null);
-      if (!cont) { console.log('[fieldstorm] no match room open'); return; }
+      const master = first(window.YYASSET_REF ? window.YYASSET_REF(0x00000062) : null);
+      if (!cont || !master) { console.log('[fieldstorm] no match room open'); return; }
+      if (typeof window.gml_Script_s_end_match !== 'function') { console.log('[fieldstorm] game still loading'); return; }
       endCutscene();
-      startCutscene(cont);
+      forceNext = true; // the hook will force the cutscene on this end
+      window.gml_Script_s_end_match(cont, null, 1); // end the game instantly (win)
     } catch (e) { console.warn('[fieldstorm]', e); }
   };
 
@@ -187,14 +192,22 @@
   //   1. on the field-sprite draw (every frame), paint the fan crowd after it
   //   2. shift the winning players' draws to their midfield huddle spots
   let overlayReady = false;
+  let H_FIELD = null, H_FANS = null;
   const patchOverlay = () => {
     try {
       if (typeof window.draw_sprite_ext !== 'function' || window.draw_sprite_ext.__fanPatched) return;
       const native = window.draw_sprite_ext;
+      // resolve the runtime handles once
+      if (typeof window.YYASSET_REF === 'function') {
+        H_FIELD = window.YYASSET_REF(REF_FIELD);
+        H_FANS = window.YYASSET_REF(REF_FANS);
+        try { window.YYASSET_REF(REF_FIELD_CO); } catch (_) {}
+      }
+      const coField = typeof window.YYASSET_REF === 'function' ? window.YYASSET_REF(REF_FIELD_CO) : REF_FIELD_CO;
       const wrapped = function (inst, spr) {
         try {
           if (active && inst) {
-            const isField = spr === SPR_FIELD || spr === SPR_FIELD_CO;
+            const isField = spr === H_FIELD || spr === coField;
             // 1. shift winner players' draws to the huddle
             const w = winners.get(String(inst.id));
             if (w) {
@@ -205,7 +218,7 @@
               // 2. field anchor → paint the crowd right after the field
               const r = native.apply(this, arguments);
               for (const f of fans) {
-                native.call(this, inst, SPR_FANS, 0, f.x, f.y, 2, 2, 0, fanColor, 1);
+                native.call(this, inst, H_FANS, 0, f.x, f.y, 2, 2, 0, fanColor, 1);
               }
               return r;
             }
@@ -237,16 +250,21 @@
           const oppScore = ts ? Number(ts[ht ? 0 : 1]) : -1;
           const myId = Number(master.gmlmyteam_id);
           const fix = fixtureFor(master, inst, other, myId);
-          if (humanScore > oppScore && fix) {
-            const home = Number(window.ds_map_find_value(fix, 'home_team'));
-            const away = Number(window.ds_map_find_value(fix, 'away_team'));
-            const oppId = home === myId ? away : home;
-            const myStr = strength(cont, other, myId);
-            const oppStr = strength(cont, other, oppId);
-            if (oppStr - myStr >= THRESHOLD) {
+          if ((forceNext || (humanScore > oppScore && fix)) && cont && master) {
+            let oppId = -1, myStr = 0, oppStr = 0, gap = 0;
+            if (fix) {
+              const home = Number(window.ds_map_find_value(fix, 'home_team'));
+              const away = Number(window.ds_map_find_value(fix, 'away_team'));
+              oppId = home === myId ? away : home;
+              myStr = strength(cont, other, myId);
+              oppStr = strength(cont, other, oppId);
+              gap = oppStr - myStr;
+            }
+            if (forceNext || gap >= THRESHOLD) {
+              forceNext = false;
               endCutscene();
               startCutscene(cont);
-              console.log('[fieldstorm] upset! my ' + myStr.toFixed(1) + ' vs opp ' + oppStr.toFixed(1) + ' (gap ' + (oppStr - myStr).toFixed(1) + ' >= ' + THRESHOLD + ') — cutscene rolling');
+              console.log('[fieldstorm] ' + (fix ? ('my ' + myStr.toFixed(1) + ' vs opp ' + oppStr.toFixed(1) + ' (gap ' + gap.toFixed(1) + (gap >= THRESHOLD ? ' >= ' + THRESHOLD : ' < ' + THRESHOLD) + ')') : 'forced') + ' — cutscene rolling');
             }
           }
         }
