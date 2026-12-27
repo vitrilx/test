@@ -99,14 +99,11 @@
           const down = typeof window.mouse_check_button === 'function' && window.mouse_check_button(1);
           if (down && !armWasDown) touchDownAt = Date.now();
           if (!down && armWasDown && Date.now() - touchDownAt < 300) {
-            let can = true;
-            try {
-              can = (typeof window.gml_Script_s_can_throw !== 'function' ||
-                window.gml_Script_s_can_throw(inst, other)) &&
-                (typeof window.gml_Script_s_is_touch_allowed !== 'function' ||
-                window.gml_Script_s_is_touch_allowed(inst, other));
-            } catch (_) {}
-            if (can) { plantQB(inst); tapReverted = true; }
+            // Don't gate on s_can_throw — during a scramble the holder is
+            // position 2, so can_throw always refuses (it demands position 1).
+            // Plant first; the native aiming flow re-scrambles if truly invalid.
+            plantQB(inst);
+            tapReverted = true;
           }
           armWasDown = down;
           // gamepad: tap the scramble button to re-aim
