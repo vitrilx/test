@@ -10,18 +10,18 @@
  *    (they ride on the same per-frame field render), tinted with
  *    the winner's jersey color, sprinting in from both sidelines
  * Hook: s_end_match + a draw_sprite_ext overlay (spr_field anchor).
- * Stamp: window.FieldStorm = 'v12'
+ * Stamp: window.FieldStorm = 'v13'
  * ============================================================ */
 (() => {
   'use strict';
-  window.FieldStorm = 'v12';
+  window.FieldStorm = 'v13';
 
   const THRESHOLD = 6; // opponent-strength edge needed for an "upset"
   const STORM_MS = 16000;
   const FAN_COUNT = 200;
-  // Sprite REFS — resolved to runtime handles via YYASSET_REF at patch time
-  // (the raw 0x010000xx numbers are NOT what draw calls receive).
-  const REF_FIELD = 0x01000001, REF_FIELD_CO = 0x01000148, REF_FANS = 0x0100007C;
+  // The game's own crowd FAN FIGURES (the stands crowd lines use these —
+  // gmlcheer1/2/3, see the controller's matchob setup).
+  const REF_CHEER = [0x0100011d, 0x0100012b, 0x01000031];
   const MID = { x: 1300, y: 300 }; // middle of the field (x 100–2500, y 132–468)
 
   let active = false; // cutscene live
@@ -78,13 +78,28 @@
   window.FieldStormCleanup = endCutscene;
 
   const startCutscene = cont => {
-    // winner jersey color — the game's own per-team colors (the roster dots
-    // use the exact same globals)
+    // winner jersey color: resolve the HUMAN team's real primary color via
+    // its team map uid -> the crowd palette (the possession-based gmlc_
+    // globals flip with possession, so they're only a fallback).
     try {
-      const humanIsOffense = Number(cont.gmlpossession) === Number(cont.gmlhuman_team);
-      const c = humanIsOffense ? Number(window.global && window.global.gmlc_offense)
-                               : Number(window.global && window.global.gmlc_defense);
-      if (Number.isFinite(c) && c > 0) fanColor = c; else fanColor = 16777215;
+      let color = null;
+      const myMap = cont.gmlteam ? cont.gmlteam[Number(cont.gmlhuman_team)] : null;
+      const uid = myMap && myMap !== -4 ? Number(window.ds_map_find_value ? window.ds_map_find_value(myMap, 'uid') : NaN) : NaN;
+      if (Number.isFinite(uid)) {
+        const pal = window.rb_crowd_palette;
+        if (pal && pal[uid] && pal[uid][0] != null) color = Number(pal[uid][0]);
+        if (color == null || !Number.isFinite(color)) {
+          const hud = window.rb_hud_lookup_primary_rgb;
+          if (hud && hud[uid] != null) color = Number(hud[uid]);
+        }
+      }
+      if (color == null || !Number.isFinite(color) || color <= 0) {
+        const humanIsOffense = Number(cont.gmlpossession) === Number(cont.gmlhuman_team);
+        const c = humanIsOffense ? Number(window.global && window.global.gmlc_offense)
+                                 : Number(window.global && window.global.gmlc_defense);
+        if (Number.isFinite(c) && c > 0) color = c;
+      }
+      fanColor = color != null && Number.isFinite(color) && color > 0 ? color : 16777215;
     } catch (_) { fanColor = 16777215; }
     // winners: assign midfield huddle spots (draw-shift targets — the real
     // players stay wherever they are). Fallbacks: if the possession-based
@@ -117,6 +132,7 @@
       const rad = 180 + Math.random() * 110;
       fans.push({
         x, y,
+        spr: CHEER.length ? CHEER[Math.floor(Math.random() * CHEER.length)] : null,
         tx: MID.x + Math.cos(ang) * rad,
         ty: MID.y + Math.sin(ang) * rad * 0.6
       });
@@ -213,18 +229,17 @@
   //   1. on the field-sprite draw (every frame), paint the fan crowd after it
   //   2. shift the winning players' draws to their midfield huddle spots
   let overlayReady = false;
-  let H_FIELD = null, H_FANS = null;
+  let H_FIELD = null, CHEER = [];
   const patchOverlay = () => {
     try {
       if (typeof window.draw_sprite_ext !== 'function' || window.draw_sprite_ext.__fanPatched) return;
       const native = window.draw_sprite_ext;
-      // resolve the runtime handles once
+      // resolve the runtime handles once (raw refs are not what draws get)
       if (typeof window.YYASSET_REF === 'function') {
-        H_FIELD = window.YYASSET_REF(REF_FIELD);
-        H_FANS = window.YYASSET_REF(REF_FANS);
-        try { window.YYASSET_REF(REF_FIELD_CO); } catch (_) {}
+        H_FIELD = window.YYASSET_REF(0x01000001);
+        CHEER = REF_CHEER.map(r => window.YYASSET_REF(r));
       }
-      const coField = typeof window.YYASSET_REF === 'function' ? window.YYASSET_REF(REF_FIELD_CO) : REF_FIELD_CO;
+      const coField = typeof window.YYASSET_REF === 'function' ? window.YYASSET_REF(0x01000148) : 0x01000148;
       const wrapped = function (inst, spr) {
         try {
           if (active && inst) {
@@ -239,7 +254,7 @@
               // 2. field anchor → paint the crowd right after the field
               const r = native.apply(this, arguments);
               for (const f of fans) {
-                native.call(this, inst, H_FANS, 0, f.x, f.y, 2, 2, 0, fanColor, 1);
+                if (f.spr != null) native.call(this, inst, f.spr, 0, f.x, f.y, 2, 2, 0, fanColor, 1);
               }
               return r;
             }
