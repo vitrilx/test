@@ -89,30 +89,38 @@
       inst.gmlstate = 1; // BALL_AIM_DEADZONE — the native aiming flow takes over
     };
 
-    // Flick throw: release the ball immediately along the flick direction via
-    // the native s_throw_ball, with a speed-scaled accuracy penalty.
+    // Flick throw: stage the native aim state exactly as if the user had
+    // dragged (dragdist/direc/velocity/zvel), then let the native update run
+    // — it takes the normal s_throw_ball path with full bookkeeping.
+    // Returns the QB's speed at release (for the accuracy penalty), or null.
     const flickThrow = (inst, other, drag, dir) => {
       try {
         const h = holders(inst)[0];
-        const spd = h ? Math.hypot(Number(h.hspeed) || 0, Number(h.vspeed) || 0) : 0;
-        inst.gmldirec = dir;
-        inst.gmldragdist = Math.min(100, drag);
-        inst.gmlvelocity = Math.min(Math.min(100, drag), Number(h && h.gmlmy_throw_power) || 60);
+        if (!h) return null;
+        const spd = Math.hypot(Number(h.hspeed) || 0, Number(h.vspeed) || 0);
+        h.gmlqb_rushing = false; // passer posture
+        inst.gmlstate = 1;
         inst.gmlxtouch = downX;
         inst.gmlytouch = downY;
-        if (h) h.gmlqb_rushing = false; // passer posture for the throw
+        inst.gmldragdist = Math.min(100, drag);
+        inst.gmldirec = ((-dir + 180) % 360 + 360) % 360; // native: -dragAngle+180
+        inst.gmlvelocity = Math.min(Math.min(100, drag), Number(h.gmlmy_throw_power) || 60);
+        inst.gmlzvel = Math.min(inst.gmlvelocity, 0.35);
         if (typeof window.gml_Script_s_throw_ball === 'function') {
           window.gml_Script_s_throw_ball(inst, other);
-          if (spd > 0.3) {
-            const err = Math.min(10, 2 + spd * 1.6) * (Math.random() * 2 - 1);
-            inst.gmldirec = (Number(inst.gmldirec) || 0) + err;
-          }
-          runAim = false;
-          return true;
+          return spd;
         }
-        if (h) h.gmlqb_rushing = true; // couldn't throw — stay a runner
-      } catch (e) { console.warn('[scramblefix] flick', e); }
-      return false;
+        h.gmlqb_rushing = true; // couldn't throw — stay a runner
+        return null;
+      } catch (e) { console.warn('[scramblefix] flick', e); return null; }
+    };
+    const applyRunScatter = (inst, spd) => {
+      try {
+        if (spd > 0.3) {
+          const err = Math.min(10, 2 + spd * 1.6) * (Math.random() * 2 - 1);
+          inst.gmldirec = (Number(inst.gmldirec) || 0) + err;
+        }
+      } catch (_) {}
     };
 
     // ---- ball update: throwing after scramble -------------------------
@@ -136,8 +144,14 @@
             const drag = pt_dist(downX, downY, mx, my);
             if (drag >= 80 && elapsed < 350) {
               // FLICK THROW — fast long drag while scrambling = throw on the
-              // run, straight along the flick, with a speed-based accuracy hit.
-              if (flickThrow(inst, other, drag, pt_dir(downX, downY, mx, my))) return;
+              // run, staged into the native aim path, with a speed-based
+              // accuracy hit.
+              const spd = flickThrow(inst, other, drag, pt_dir(downX, downY, mx, my));
+              if (spd != null) {
+                applyRunScatter(inst, spd);
+                runAim = false;
+                return; // ball away — skip the native run path this frame
+              }
             } else if (elapsed < 300 && drag < 80) {
               // TAP — enter aim mode without stopping (throw on the run).
               // Don't gate on s_can_throw — during a scramble the holder is
