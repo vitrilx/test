@@ -273,6 +273,6 @@
     }
     window.gml_Script_s_update_ball = wrappedBall;
     if (wrappedDest) window.gml_Script_s_get_destination = wrappedDest;
-    window.ScrambleFix = 'v7';
+    window.ScrambleFix = 'v9';
   }, 500);
 })();
