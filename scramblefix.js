@@ -33,7 +33,15 @@
     };
     let armWasDown = false, tapReverted = false, touchDownAt = 0, aimWasDown = false;
     let runAim = false; // aiming after a scramble tap — throws carry a speed penalty
+    let flightRP = false; // running_play=false ONLY while our thrown ball is airborne
     let downX = 0, downY = 0; // where the scramble touch started
+    const setRunningPlay = v => {
+      try {
+        const l = window.GetWithArray(window.YYASSET_REF ? window.YYASSET_REF(0x00000069) : null);
+        const cont = l && l.length ? l[0] : null;
+        if (cont) cont.gmlrunning_play = v;
+      } catch (_) {}
+    };
 
     const pt_dist = (x1, y1, x2, y2) => typeof window.point_distance === 'function' ?
       window.point_distance(x1, y1, x2, y2) : Math.hypot(x2 - x1, y2 - y1);
@@ -77,13 +85,8 @@
         h.gmlqb_rushing = false;
         h.gmlposition = 1;
         // Throw on the run: keep momentum (no hard plant, no anim reset).
-        // From here it's a passing play — otherwise the landing resolves as
-        // a runner fumble.
-        try {
-          const l = window.GetWithArray(window.YYASSET_REF ? window.YYASSET_REF(0x00000069) : null);
-          const cont = l && l.length ? l[0] : null;
-          if (cont) cont.gmlrunning_play = false;
-        } catch (_) {}
+        // NOTE: don't flip gmlrunning_play here — flipping it for the whole
+        // rest-of-play poisons the post-play pipeline (comm_stage stall).
         runAim = true;
       });
       inst.gmllast_touched_by = inst.gmlholder;
@@ -112,9 +115,13 @@
     // ---- ball update: throwing after scramble -------------------------
     const wrappedBall = function (inst, other) {
       try {
+        if (flightRP && inst && Number(inst.gmlstate) !== 3) {
+          flightRP = false;
+          setRunningPlay(true); // hand resolution back to the run pipeline
+        }
         if (h2hBusy()) return nativeBall.apply(this, arguments);
         const st = inst ? Number(inst.gmlstate) : -1;
-        if (st !== 5 && st !== 1) { armWasDown = false; tapReverted = false; aimWasDown = false; runAim = false; }
+        if (st !== 5 && st !== 1 && st !== 2) { armWasDown = false; tapReverted = false; aimWasDown = false; runAim = false; }
         if (st === 5 && scramblingQB(inst)) {
           runAim = false;
           aimWasDown = false; // tuck path jumps 1->5 without a non-aim frame
@@ -132,8 +139,12 @@
               // run). Don't gate on s_can_throw — during a scramble the holder
               // is position 2, so can_throw always refuses (it demands
               // position 1). Plant first; the native aiming flow takes over.
+              // SKIP the native this frame — it sees aim state with the finger
+              // up and instantly reverts the ball to state 0 (frozen hold).
               plantQB(inst);
               tapReverted = true;
+              armWasDown = false;
+              return;
             }
             // else: slow release = steering ended, keep running
           }
@@ -177,7 +188,9 @@
             return; // hold — skip the native release path this frame
           }
         }
-        if (st === 1 && runAim && !tapReverted) {
+        if ((st === 1 || st === 2) && runAim && !tapReverted) {
+          // Throw-on-the-run: the drag arms in state 1, the release throws in
+          // state 2 — watch both for the flight flip + scatter.
           // Throw-on-the-run: if the native aiming flow just released the ball,
           // bend its direction by a speed-scaled error (lower accuracy while
           // moving), then clear the flag. Speed is captured BEFORE the native
@@ -188,6 +201,13 @@
             spd = h ? Math.hypot(Number(h.hspeed) || 0, Number(h.vspeed) || 0) : 0;
           } catch (_) {}
           const r = nativeBall.apply(this, arguments);
+          if (Number(inst.gmlstate) === 0) {
+            // Native reverted a short/un-armed aim (state 1, dragdist < 20,
+            // finger up) to the frozen hold — turn it into a clean tuck.
+            try { window.gml_Script_s_qb_run(inst, other, true); } catch (_) {}
+            runAim = false;
+            return r;
+          }
           if (Number(inst.gmlstate) === 3) {
             try {
               if (spd > 0.3) {
@@ -195,6 +215,12 @@
                 inst.gmldirec = (Number(inst.gmldirec) || 0) + err;
               }
             } catch (_) {}
+            // Ball is in the air: keep "passing play" ONLY for the flight so a
+            // catch counts as a completion. The moment the ball leaves state 3
+            // (caught, landed, OOB), hand resolution back to the run-play
+            // pipeline — flipping it for the whole play stalls comm_stage 1.
+            setRunningPlay(false);
+            flightRP = true;
             runAim = false;
           }
           return r;
@@ -249,6 +275,6 @@
     }
     window.gml_Script_s_update_ball = wrappedBall;
     if (wrappedDest) window.gml_Script_s_get_destination = wrappedDest;
-    window.ScrambleFix = 'v14';
+    window.ScrambleFix = 'v16';
   }, 500);
 })();
