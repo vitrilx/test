@@ -48,7 +48,7 @@
       } catch (e) { console.warn('[careerfix]', e); }
       return interested.apply(this, arguments);
     };
-    window.CareerFix = 'v13';
+    window.CareerFix = 'v14';
     clearInterval(wait);
   }, 500);
 })();
