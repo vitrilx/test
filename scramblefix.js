@@ -148,18 +148,31 @@
     const nativeDest = window.gml_Script_s_get_destination;
     const wrappedDest = typeof nativeDest === 'function' ? function (inst, other) {
       try {
-        if (!h2hBusy() && inst && inst.gmloffense && !window.global?.gmlgamepad &&
-            typeof window.mouse_check_button === 'function' && window.mouse_check_button(1)) {
+        if (!h2hBusy() && inst && inst.gmloffense) {
           const b = ballInst();
-          const mine = b && Number(b.gmlstate) === 5 &&
-            holders(b).some(h => h === inst || (h && inst && h.id === inst.id));
-          if (mine && typeof window.g_pBuiltIn?.get_mouse_x === 'function') {
-            const mx = window.g_pBuiltIn.get_mouse_x(), my = window.g_pBuiltIn.get_mouse_y();
-            const d = pt_dist(inst.x, inst.y, mx, my);
-            if (d > 12) {
-              inst.gmljdir = pt_dir(inst.x, inst.y, mx, my);
-              inst.gmljforce = Math.min(1, Math.max(0.4, d / 40));
-              return; // steering — skip the straight-line auto-run AI
+          const H = b && holders(b)[0];
+          const scrambleLive = b && Number(b.gmlstate) === 5 && H &&
+            Number(H.gmlposition) === 2 && H.gmlqb_rushing;
+          if (scrambleLive) {
+            if (H === inst || (inst && H.id === inst.id)) {
+              // the scrambling QB: touch steering
+              if (!window.global?.gmlgamepad &&
+                  typeof window.mouse_check_button === 'function' && window.mouse_check_button(1) &&
+                  typeof window.g_pBuiltIn?.get_mouse_x === 'function') {
+                const mx = window.g_pBuiltIn.get_mouse_x(), my = window.g_pBuiltIn.get_mouse_y();
+                const d = pt_dist(inst.x, inst.y, mx, my);
+                if (d > 12) {
+                  inst.gmljdir = pt_dir(inst.x, inst.y, mx, my);
+                  inst.gmljforce = Math.min(1, Math.max(0.4, d / 40));
+                  return; // steering — skip the straight-line auto-run AI
+                }
+              }
+            } else {
+              // teammates: keep the pass-play route AI instead of converging
+              // on the QB (s_received_AI_new would delete their route paths
+              // and turn everyone into blockers).
+              const aimAI = window.gml_Script_s_aim_AI_offense;
+              if (typeof aimAI === 'function') return aimAI.call(this, inst, other);
             }
           }
         }
@@ -176,6 +189,6 @@
     }
     window.gml_Script_s_update_ball = wrappedBall;
     if (wrappedDest) window.gml_Script_s_get_destination = wrappedDest;
-    window.ScrambleFix = 'v4';
+    window.ScrambleFix = 'v6';
   }, 500);
 })();
