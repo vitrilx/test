@@ -48,7 +48,7 @@
       } catch (e) { console.warn('[careerfix]', e); }
       return interested.apply(this, arguments);
     };
-    window.CareerFix = 'v10';
+    window.CareerFix = 'v12';
     clearInterval(wait);
   }, 500);
 })();
@@ -243,7 +243,76 @@
         const s = C.state(m);
         if (s && Number(s.school) !== Number(m.gmlmyteam_id)) { s.school = Number(m.gmlmyteam_id); C.save(s, m); }
         console.log('[careerfix] fixture list belonged to the old school — rebuilt from the schedule');
+        try {
+          const d = document.createElement('div');
+          d.textContent = 'careerfix v11: repaired your save — the schedule now follows your new school. Check the ROSTER screen.';
+          d.style.cssText = 'position:fixed;left:10%;right:10%;top:12px;z-index:2147483647;background:#000d;color:#fff;border:2px solid #fff;padding:10px;font:14px sans-serif;text-align:center';
+          document.body.append(d);
+          setTimeout(() => d.remove(), 8000);
+        } catch (_) {}
       } catch (e) { console.warn('[careerfix] transfer heal', e); }
     }, 3000);
+  }, 500);
+})();
+
+/* ---- Transfer portal every year (community request) ----------------
+ * Native rule: the portal only opens when a coach leaves, the coach sours,
+ * you ride the bench or you outgrow the school — and career transfers are
+ * capped. Now: after any season, the portal is always open. Native reasons
+ * keep their story text; otherwise a generic 'outgrown' card runs. Final
+ * year of eligibility still goes to the draft (the draft flow owns it).
+ * ------------------------------------------------------------------- */
+(function () {
+  'use strict';
+  function arm(L) {
+    if (!L || typeof L.portalReason !== 'function' || L.__portalEveryYear) return false;
+    const native = L.portalReason;
+    L.portalReason = function (s, k, ctx) {
+      try {
+        const reason = native.call(this, s, k, ctx);
+        if (reason) return reason;
+        if (ctx && Number(ctx.eligibility) <= 1) return null;
+        return 'open';
+      } catch (_) { return native.call(this, s, k, ctx); }
+    };
+    L.__portalEveryYear = true;
+    console.log('[careerfix] transfer portal: open after every season');
+    return true;
+  }
+  if (arm(window.RBC27CareerLife)) return;
+  let tries = 0;
+  const wait = setInterval(() => {
+    if (tries++ > 100) { clearInterval(wait); return; }
+    if (arm(window.RBC27CareerLife)) clearInterval(wait);
+  }, 200);
+})();
+
+/* ---- Player card GPA shows the career HUD's real GPA ----------------
+ * The profile card converts the legacy native percent_grade (0-100 school
+ * grade) into GPA, but the career mod tracks its own s.gpa (library nights,
+ * dean's list, suspension checks). The two never sync, so the card said
+ * 2.7 while the HUD said 3.5+. On the career player's own card, show the
+ * career GPA. Every other player keeps the native conversion.
+ * ------------------------------------------------------------------- */
+(() => {
+  const wait = setInterval(() => {
+    const native = window.gml_Script_s_gpa_from_percent_grade;
+    const C = window.RBC27Career;
+    if (typeof native !== 'function' || !C || typeof C.exists !== 'function') return;
+    clearInterval(wait);
+    const wrapped = function (_inst, _other, grade) {
+      try {
+        const m = C.master?.();
+        const s = m && C.state?.(m);
+        const pmap = _inst && _inst.gmlpmap;
+        if (s && typeof s.gpa === 'number' && pmap && C.exists(pmap)) {
+          return Math.round(s.gpa * 10) / 10;
+        }
+      } catch (e) { console.warn('[careerfix] gpa card', e); }
+      return native.apply(this, arguments);
+    };
+    const scripts = window.JSON_game?.Scripts;
+    if (Array.isArray(scripts)) scripts.forEach((f, i) => { if (f === native) scripts[i] = wrapped; });
+    window.gml_Script_s_gpa_from_percent_grade = wrapped;
   }, 500);
 })();
