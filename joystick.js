@@ -6,31 +6,54 @@
  * carrier exactly like a touch-drag would — same gmljdir/gmljforce path,
  * zero instances, zero engine surgery.
  *
- * Stamp: window.RBJoystick.version = 'v3'
- * Toggle: press **J**, the IN-GAME OPTIONS button (below FIGHT SONGS), or
- * window.RBJoystick.toggle(). The choice persists in localStorage.
+ * Size cycles SMALL -> MEDIUM -> LARGE -> OFF. Toggle via:
+ *   - the JOYSTICK button on the in-game OPTIONS screen (below FIGHT SONGS)
+ *   - the J key
+ *   - window.RBJoystick.cycle()
+ * The choice persists in localStorage.
+ *
+ * Stamp: window.RBJoystick.version = 'v4'
  * ============================================================================
  */
 (() => {
   'use strict';
   if (window.RBJoystick) return;
 
-  const BASE = 120, KNOB = 48, DEAD = 6;
-  const KEY = 'rbJoystickEnabled';
-  let stick = null, knob = null, pid = null, cx = 0, cy = 0;
-  let enabled = true;
-  try { enabled = localStorage.getItem(KEY) !== '0'; } catch (_) {}
+  const MODES = ['s', 'm', 'l', 'off'];            // small, medium, large, off
+  const SIZES = { s: [90, 36], m: [120, 48], l: [160, 64] };
+  const KEY = 'rbJoystickSize';
+  let mode = 'm';
+  try { const s = localStorage.getItem(KEY); if (MODES.includes(s)) mode = s; } catch (_) {}
 
-  const api = { version: 'v3', active: false, angle: 0, force: 1, toggle };
+  let stick = null, knob = null, pid = null, cx = 0, cy = 0;
+  const BASE = () => SIZES[mode] ? SIZES[mode][0] : 120;
+  const KNOB = () => SIZES[mode] ? SIZES[mode][1] : 48;
+  const DEAD = 6;
+
+  const api = { version: 'v4', active: false, angle: 0, force: 1, cycle: cycleMode };
   window.RBJoystick = api;
 
-  function toggle() {
-    enabled = !enabled;
-    try { localStorage.setItem(KEY, enabled ? '1' : '0'); } catch (_) {}
-    if (stick) stick.style.display = enabled ? 'block' : 'none';
-    if (!enabled) { pid = null; api.active = false; }
-    console.log('[joystick] ' + (enabled ? 'ON — press J to hide' : 'OFF — press J to show'));
-    return enabled;
+  function label() {
+    return mode === 's' ? 'SMALL' : mode === 'm' ? 'MEDIUM' : mode === 'l' ? 'LARGE' : 'OFF';
+  }
+
+  function cycleMode() {
+    mode = MODES[(MODES.indexOf(mode) + 1) % MODES.length];
+    try { localStorage.setItem(KEY, mode); } catch (_) {}
+    if (stick) {
+      stick.style.display = mode === 'off' ? 'none' : 'block';
+      stick.style.width = BASE() + 'px';
+      stick.style.height = BASE() + 'px';
+      if (knob) {
+        knob.style.width = KNOB() + 'px';
+        knob.style.height = KNOB() + 'px';
+        knob.style.transform = 'translate(-50%,-50%)';
+      }
+    }
+    if (mode === 'off') { pid = null; api.active = false; }
+    if (made) made.button.gmltext = label();
+    console.log('[joystick] ' + label() + ' — J or the OPTIONS button cycles it');
+    return mode;
   }
 
   window.addEventListener('keydown', e => {
@@ -38,7 +61,7 @@
       if ((e.key === 'j' || e.key === 'J') &&
           !e.ctrlKey && !e.altKey && !e.metaKey &&
           !(e.target && /^(INPUT|TEXTAREA|SELECT)$/.test(e.target.tagName || ''))) {
-        toggle();
+        cycleMode();
       }
     } catch (_) {}
   });
@@ -49,7 +72,7 @@
       stick.id = 'rb-joystick';
       Object.assign(stick.style, {
         position: 'fixed', left: '26px', bottom: '26px', zIndex: 9999,
-        width: BASE + 'px', height: BASE + 'px', borderRadius: '50%',
+        width: BASE() + 'px', height: BASE() + 'px', borderRadius: '50%',
         background: 'rgba(255,255,255,0.10)', border: '2px solid rgba(255,255,255,0.25)',
         touchAction: 'none', userSelect: 'none', webkitUserSelect: 'none',
         cursor: 'grab', opacity: '0.55', transition: 'opacity 0.2s'
@@ -57,12 +80,12 @@
       knob = document.createElement('div');
       Object.assign(knob.style, {
         position: 'absolute', left: '50%', top: '50%',
-        width: KNOB + 'px', height: KNOB + 'px', borderRadius: '50%',
+        width: KNOB() + 'px', height: KNOB() + 'px', borderRadius: '50%',
         background: 'rgba(255,255,255,0.45)', border: '2px solid rgba(255,255,255,0.6)',
         transform: 'translate(-50%,-50%)', pointerEvents: 'none'
       });
       stick.appendChild(knob);
-      if (!enabled) stick.style.display = 'none';
+      if (mode === 'off') stick.style.display = 'none';
       document.body.appendChild(stick);
 
       stick.addEventListener('pointerdown', e => {
@@ -101,7 +124,7 @@
       const dist = Math.hypot(dx, dy);
       if (dist < DEAD) { api.active = false; return; } // inside deadzone: no steer
       api.active = true;
-      const max = BASE / 2 - KNOB / 4;
+      const max = BASE() / 2 - KNOB() / 4;
       const cl = Math.min(dist, max);
       const kx = (dx / dist) * cl, ky = (dy / dist) * cl;
       knob.style.transform = 'translate(-50%,-50%) translate(' + kx + 'px,' + ky + 'px)';
@@ -126,9 +149,9 @@
       if (!title) return;
       if (!made || made.title !== title) {
         made = { title, button: makeBtn(BUTTON_OBJ), label: makeBtn(LABEL_OBJ) };
-        // Under the FIGHT SONGS slot (right column, next row down).
-        Object.assign(made.button, { x: 392, y: 160, gmltext: enabled ? 'ON' : 'OFF', gmlonClickAction: () => toggle() });
-        Object.assign(made.label, { x: 390, y: 176, gmltext: 'JOYSTICK', gmldraw_box: false, gmlhalign: 2 });
+        // Two rows below the FIGHT SONGS slot (clear of its button box).
+        Object.assign(made.button, { x: 392, y: 196, gmltext: label(), gmlonClickAction: () => cycleMode() });
+        Object.assign(made.label, { x: 390, y: 212, gmltext: 'JOYSTICK', gmldraw_box: false, gmlhalign: 2 });
       }
       const show = !window.rb_options_page;
       made.button.visible = made.label.visible = show;

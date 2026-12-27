@@ -45,6 +45,7 @@
     };
     patchButton();
     patchExhButton();
+    patchUpdateOptions();
     window.SettingsPlus = 'on';
     console.log('[settingsplus] quarter lengths: 1 / 2 / 3 / 5 / 10 / 12 / 15 minutes');
   }, 500);
@@ -78,6 +79,35 @@ function patchExhButton() {
   const scripts = window.JSON_game?.Scripts;
   if (Array.isArray(scripts)) scripts.forEach((f, i) => { if (f === native) scripts[i] = wrapped; });
   window.gml_Script_btn_click_OptionsMatchLength_Exh = wrapped;
+}
+
+// Every caller of s_update_options (opening the screen, closing dialogs, the
+// length button) runs the NATIVE length label switch, which only maps -1/0/1
+// — anything longer left the quarters label blank. Re-point the label after
+// every native pass so 5/10/12/15 Mins survive any refresh.
+function patchUpdateOptions() {
+  ['gml_Script_s_update_options', 'gml_Script_s_update_options_if_present'].forEach(name => {
+    const native = window[name];
+    if (typeof native !== 'function' || native.__longQuarters) return;
+    const wrapped = function () {
+      const out = native.apply(this, arguments);
+      try {
+        const m = window.RBC27?.master?.();
+        if (m && !window.RBC27?.online?.()) {
+          const v = Number(m.gmlop_matchlength);
+          if (v > 1) {
+            const l = window.yyInst?.(null, null, 100301);
+            if (l) l.gmltext = (2 + v) + ' Mins';
+          }
+        }
+      } catch (_) {}
+      return out;
+    };
+    wrapped.__longQuarters = true;
+    const scripts = window.JSON_game?.Scripts;
+    if (Array.isArray(scripts)) scripts.forEach((f, i) => { if (f === native) scripts[i] = wrapped; });
+    window[name] = wrapped;
+  });
 }
 
 // Bigger dating pool. The events pack rolled a date's name from a 12-name
