@@ -96,48 +96,6 @@
       inst.gmlstate = 1; // BALL_AIM_DEADZONE — the native aiming flow takes over
     };
 
-    // Flick throw: stage the native aim state exactly as if the user had
-    // dragged (dragdist/direc/velocity/zvel), then let the native update run
-    // — it takes the normal s_throw_ball path with full bookkeeping.
-    // Returns the QB's speed at release (for the accuracy penalty), or null.
-    const flickThrow = (inst, other, drag, dir) => {
-      try {
-        const h = holders(inst)[0];
-        if (!h) return null;
-        const spd = Math.hypot(Number(h.hspeed) || 0, Number(h.vspeed) || 0);
-        h.gmlqb_rushing = false; // passer posture
-        inst.gmlstate = 1;
-        inst.gmlxtouch = downX;
-        inst.gmlytouch = downY;
-        inst.gmldragdist = Math.min(100, drag);
-        inst.gmldirec = ((-dir + 180) % 360 + 360) % 360; // native: -dragAngle+180
-        // Native math: velocity = dragdist * throw_power; zvel = velocity * 0.35
-        const power = Number(h.gmlmy_throw_power);
-        inst.gmlvelocity = isFinite(power) && power > 0 ? inst.gmldragdist * power : inst.gmldragdist;
-        inst.gmlzvel = inst.gmlvelocity * 0.35;
-        // Mark the play as PASSING so the engine resolves the landing as a
-        // pass (incomplete/completion + stats) instead of a runner fumble.
-        try {
-          const l = window.GetWithArray(window.YYASSET_REF ? window.YYASSET_REF(0x00000069) : null);
-          const cont = l && l.length ? l[0] : null;
-          if (cont) cont.gmlrunning_play = false;
-        } catch (_) {}
-        if (typeof window.gml_Script_s_throw_ball === 'function') {
-          window.gml_Script_s_throw_ball(inst, other);
-          return spd;
-        }
-        h.gmlqb_rushing = true; // couldn't throw — stay a runner
-        return null;
-      } catch (e) { console.warn('[scramblefix] flick', e); return null; }
-    };
-    const applyRunScatter = (inst, spd) => {
-      try {
-        if (spd > 0.3) {
-          const err = Math.min(10, 2 + spd * 1.6) * (Math.random() * 2 - 1);
-          inst.gmldirec = (Number(inst.gmldirec) || 0) + err;
-        }
-      } catch (_) {}
-    };
 
     // ---- ball update: throwing after scramble -------------------------
     const wrappedBall = function (inst, other) {
@@ -157,27 +115,15 @@
           if (down && !armWasDown) { touchDownAt = Date.now(); downX = mx; downY = my; }
           if (!down && armWasDown) {
             const elapsed = Date.now() - touchDownAt;
-            const drag = pt_dist(downX, downY, mx, my);
-            if (drag >= 80 && elapsed < 350) {
-              // FLICK THROW — fast long drag while scrambling = throw on the
-              // run, staged into the native aim path, with a speed-based
-              // accuracy hit.
-              const spd = flickThrow(inst, other, drag, pt_dir(downX, downY, mx, my));
-              if (spd != null) {
-                applyRunScatter(inst, spd);
-                runAim = false;
-                armWasDown = false; // early return skips the bookkeeping below
-                return; // ball away — skip the native run path this frame
-              }
-            } else if (elapsed < 300 && drag < 80) {
-              // TAP — enter aim mode without stopping (throw on the run).
-              // Don't gate on s_can_throw — during a scramble the holder is
-              // position 2, so can_throw always refuses (it demands position 1).
-              // Plant first; the native aiming flow re-scrambles if truly invalid.
+            if (elapsed < 300) {
+              // QUICK RELEASE — enter aim mode without stopping (throw on the
+              // run). Don't gate on s_can_throw — during a scramble the holder
+              // is position 2, so can_throw always refuses (it demands
+              // position 1). Plant first; the native aiming flow takes over.
               plantQB(inst);
               tapReverted = true;
             }
-            // else: slow short release = steering ended, keep running
+            // else: slow release = steering ended, keep running
           }
           armWasDown = down;
           // gamepad: tap the scramble button to re-aim
@@ -290,6 +236,6 @@
     }
     window.gml_Script_s_update_ball = wrappedBall;
     if (wrappedDest) window.gml_Script_s_get_destination = wrappedDest;
-    window.ScrambleFix = 'v12';
+    window.ScrambleFix = 'v13';
   }, 500);
 })();
