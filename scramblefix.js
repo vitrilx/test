@@ -444,27 +444,24 @@
               return r;
             }
             // 2) scramble defense: the native sends EVERY defender to the QB
-            //    (s_received_AI_new) — far ones abandon 4 WRs deep, near ones
-            //    chase the current position at force 1.0 and never close.
-            //    - Far DBs/LBs (with a live coverage job) keep their coverage.
-            //    - Near defenders LEAD the carrier, boost their force past
-            //      native (same lever as the D-line rush), and spread their
-            //      intercept points so they surround instead of trailing in
-            //      a conga line.
-            if ((st === 5 || st === 9) && H && Number(inst.gmlposition) >= 7) {
+            //    at force 1.0 — a developed carrier just outruns them. Every
+            //    defender now leads the carrier's future position (spread
+            //    intercept points so they surround, not conga-line) with a
+            //    force boost that closes the speed gap.
+            if ((st === 5 || st === 9) && H) {
               const dCarrier = pt_dist(inst.x, inst.y, Number(H.x), Number(H.y));
-              if (dCarrier > 240) {
+              if (Number(inst.gmlposition) >= 7 && dCarrier > 240) {
+                // far DBs/LBs: keep covering their receiver
                 const ai = window.gml_Script_s_aim_AI_defense;
                 if (typeof ai === 'function') return ai.call(this, inst, other);
               }
-              // lead pursuit: intercept the carrier's future position
               const lead = Math.min(14, dCarrier / 12); // frames ahead
-              const spreadX = ((Number(inst.id) * 37) % 61) - 30;  // ±30px, per defender
-              const spreadY = ((Number(inst.id) * 53) % 41) - 20;  // ±20px
+              const spreadX = ((Number(inst.id) * 37) % 61) - 30;
+              const spreadY = ((Number(inst.id) * 53) % 41) - 20;
               const tx = Number(H.x) + (Number(H.hspeed) || 0) * lead + spreadX;
               const ty = Number(H.y) + (Number(H.vspeed) || 0) * lead + spreadY;
               inst.gmljdir = pt_dir(inst.x, inst.y, tx, ty);
-              inst.gmljforce = Math.max(Number(inst.gmljforce) || 0, dCarrier < 150 ? 1.22 : 1.1);
+              inst.gmljforce = Math.max(Number(inst.gmljforce) || 0, dCarrier < 150 ? 1.35 : 1.2);
               return;
             }
           }
@@ -484,6 +481,6 @@
     }
     window.gml_Script_s_update_ball = wrappedBall;
     if (wrappedDest) window.gml_Script_s_get_destination = wrappedDest;
-    window.ScrambleFix = 'v26';
+    window.ScrambleFix = 'v27';
   }, 500);
 })();
