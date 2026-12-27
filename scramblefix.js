@@ -104,8 +104,10 @@
         inst.gmlytouch = downY;
         inst.gmldragdist = Math.min(100, drag);
         inst.gmldirec = ((-dir + 180) % 360 + 360) % 360; // native: -dragAngle+180
-        inst.gmlvelocity = Math.min(Math.min(100, drag), Number(h.gmlmy_throw_power) || 60);
-        inst.gmlzvel = Math.min(inst.gmlvelocity, 0.35);
+        // Native math: velocity = dragdist * throw_power; zvel = velocity * 0.35
+        const power = Number(h.gmlmy_throw_power);
+        inst.gmlvelocity = isFinite(power) && power > 0 ? inst.gmldragdist * power : inst.gmldragdist;
+        inst.gmlzvel = inst.gmlvelocity * 0.35;
         if (typeof window.gml_Script_s_throw_ball === 'function') {
           window.gml_Script_s_throw_ball(inst, other);
           return spd;
@@ -273,6 +275,6 @@
     }
     window.gml_Script_s_update_ball = wrappedBall;
     if (wrappedDest) window.gml_Script_s_get_destination = wrappedDest;
-    window.ScrambleFix = 'v9';
+    window.ScrambleFix = 'v11';
   }, 500);
 })();
