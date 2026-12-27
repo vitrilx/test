@@ -12,7 +12,7 @@
  *   - window.RBJoystick.cycle()
  * The choice persists in localStorage.
  *
- * Stamp: window.RBJoystick.version = 'v4'
+ * Stamp: window.RBJoystick.version = 'v5'
  * ============================================================================
  */
 (() => {
@@ -30,7 +30,7 @@
   const KNOB = () => SIZES[mode] ? SIZES[mode][1] : 48;
   const DEAD = 6;
 
-  const api = { version: 'v4', active: false, angle: 0, force: 1, cycle: cycleMode };
+  const api = { version: 'v5', active: false, angle: 0, force: 1, cycle: cycleMode };
   window.RBJoystick = api;
 
   function label() {
@@ -144,9 +144,12 @@
   setInterval(() => {
     try {
       if (typeof window.g_pBuiltIn?.get_current_room !== 'function') return;
-      if (window.g_pBuiltIn.get_current_room() !== OPTIONS_ROOM) { made = null; return; }
       const title = inst(TITLE_ID);
-      if (!title) return;
+      // The credits share the room but have no options title — hide there.
+      if (window.g_pBuiltIn.get_current_room() !== OPTIONS_ROOM || !title) {
+        if (made) { made.button.visible = made.label.visible = false; made.button.gmlactive = false; made = null; }
+        return;
+      }
       if (!made || made.title !== title) {
         made = { title, button: makeBtn(BUTTON_OBJ), label: makeBtn(LABEL_OBJ) };
         // Two rows below the FIGHT SONGS slot (clear of its button box).

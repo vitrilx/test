@@ -433,25 +433,34 @@
               }
             }
           } else if (b) {
-            // DEFENSE — two realism fixes:
-            // 1) D-line pass rush: while the QB still holds the ball, push the
-            //    rush force past the native 1.0 cap (accel scales with jforce)
-            //    so pressure arrives like a real pass rush.
-            if (Number(inst.gmlposition) === 6 && (st === 0 || st === 1 || st === 2 || st === 5)) {
+            // DEFENSE — realism fixes:
+            // 1) D-line pass rush: while the QB holds the ball POST-SNAP
+            //    (aim/carry states — never state 0, that's pre-snap and made
+            //    the line jump before the snap), push the rush force past the
+            //    native 1.0 cap so pressure arrives like a real pass rush.
+            if (Number(inst.gmlposition) === 6 && (st === 1 || st === 2 || st === 5)) {
               const r = nativeDest.apply(this, arguments); // native sets the beeline
               try { inst.gmljforce = 1.28; } catch (_) {}
               return r;
             }
-            // 2) scramble coverage: on a scramble the native sends EVERY
-            //    defender to the QB (s_received_AI_new), leaving 4 WRs wide
-            //    open deep. Far DBs/safeties/LBs keep running their coverage
-            //    instead; only defenders near the carrier switch to pursuit.
+            // 2) scramble defense: the native sends EVERY defender to the QB
+            //    (s_received_AI_new) — far ones abandon 4 WRs deep, near ones
+            //    chase the current position and juke easily.
+            //    - Far DBs/LBs (with a live coverage job) keep their coverage.
+            //    - Near defenders LEAD the carrier: aim where he's going.
             if ((st === 5 || st === 9) && H && Number(inst.gmlposition) >= 7) {
               const dCarrier = pt_dist(inst.x, inst.y, Number(H.x), Number(H.y));
               if (dCarrier > 240) {
                 const ai = window.gml_Script_s_aim_AI_defense;
                 if (typeof ai === 'function') return ai.call(this, inst, other);
               }
+              // lead pursuit: intercept the carrier's future position
+              const lead = Math.min(14, dCarrier / 12); // frames ahead
+              const tx = Number(H.x) + (Number(H.hspeed) || 0) * lead;
+              const ty = Number(H.y) + (Number(H.vspeed) || 0) * lead;
+              inst.gmljdir = pt_dir(inst.x, inst.y, tx, ty);
+              inst.gmljforce = 1;
+              return;
             }
           }
         }
@@ -470,6 +479,6 @@
     }
     window.gml_Script_s_update_ball = wrappedBall;
     if (wrappedDest) window.gml_Script_s_get_destination = wrappedDest;
-    window.ScrambleFix = 'v24';
+    window.ScrambleFix = 'v25';
   }, 500);
 })();

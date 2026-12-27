@@ -77,9 +77,16 @@
   };
   setInterval(() => {
     try {
-      if (g_pBuiltIn.get_current_room() !== OPTIONS_ROOM) { made = null; return; }
+      if (g_pBuiltIn.get_current_room() !== OPTIONS_ROOM) {
+        if (made) { made.button.visible = made.label.visible = false; made.button.gmlactive = false; made = null; }
+        return;
+      }
       const title = inst(TITLE_ID);
-      if (!title) return;
+      // The credits share the room but have no options title — hide there too.
+      if (!title) {
+        if (made) { made.button.visible = made.label.visible = false; made.button.gmlactive = false; made = null; }
+        return;
+      }
       if (!made || made.title !== title) {
         made = {title, button: make(BUTTON_OBJ), label: make(LABEL_OBJ)};
         // Empty slot under KICKOFF RETURNS (room pixels, 480 x 270).
@@ -91,5 +98,5 @@
       made.button.gmlactive = show;
     } catch (_) {}
   }, 100);
-  window.FightSongs = {status: () => seen, test: t => play(t)};
+  window.FightSongs = {status: () => seen, test: t => play(t), version: 'v9'};
 })();
