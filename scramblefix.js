@@ -50,8 +50,13 @@
     const markIncomplete = inst => {
       try {
         inst.gmlstate = 7;
-        inst.gmlvelocity = 0;
-        inst.gmlzvel = 0;
+        if (incompleteBallId !== inst.id) {
+          // First conversion: give the ball a real, small bounce instead of
+          // killing it mid-air (it pops up, drifts a touch, then dies where
+          // it lands). Re-asserts later leave velocities alone.
+          inst.gmlzvel = 2 + Math.random() * 1.5;
+          inst.gmlvelocity = (Number(inst.gmlvelocity) || 0) * 0.35;
+        }
         incompleteBall = true;
         incompleteBallId = inst.id;
       } catch (_) {}
@@ -195,13 +200,9 @@
         if (st === 1 && tapReverted) {
           // A tap planted the QB mid-run. Hold the state until the NEXT touch:
           // the native aiming flow would instantly re-scramble on a released
-          // finger (dragdist 0). He keeps running (gently slowing) with the
+          // finger (dragdist 0). He KEEPS RUNNING at full speed with the
           // ball glued — that's the throw-on-the-run window.
           const down = typeof window.mouse_check_button === 'function' && window.mouse_check_button(1);
-          if (runAim) {
-            const h = holders(inst)[0];
-            if (h) { h.hspeed = (Number(h.hspeed) || 0) * 0.97; h.vspeed = (Number(h.vspeed) || 0) * 0.97; }
-          }
           if (down && !aimWasDown) {
             if (typeof window.device_mouse_x_to_gui === 'function' &&
                 typeof window.device_mouse_y_to_gui === 'function') {
@@ -222,6 +223,21 @@
         if ((st === 1 || st === 2) && runAim && !tapReverted) {
           // Throw-on-the-run: the drag arms in state 1, the release throws in
           // state 2 — watch both for the flight flip + scatter.
+          // LoS guard: once the scrambling QB is PAST the line of scrimmage
+          // he can't pass (native lets it slide). Kill the throw, tuck, run.
+          try {
+            const h0 = holders(inst)[0];
+            const cont0 = (window.GetWithArray(window.YYASSET_REF ? window.YYASSET_REF(0x00000069) : null) || [])[0];
+            const scrim = cont0 ? Number(cont0.gmlx_scrim) : NaN;
+            const dir = cont0 ? Number(cont0.gmldrivedir) : NaN;
+            if (h0 && Number.isFinite(scrim) && Number.isFinite(dir) &&
+                (Number(h0.x) - scrim) * dir > 12) {
+              runAim = false;
+              tapReverted = false;
+              try { window.gml_Script_s_qb_run(inst, other, true); } catch (_) {}
+              return;
+            }
+          } catch (_) {}
           // Throw-on-the-run: if the native aiming flow just released the ball,
           // bend its direction by a speed-scaled error (lower accuracy while
           // moving), then clear the flag. Speed is captured BEFORE the native
@@ -242,7 +258,19 @@
           if (Number(inst.gmlstate) === 3) {
             try {
               if (spd > 0.3) {
-                const err = Math.min(10, 2 + spd * 1.6) * (Math.random() * 2 - 1);
+                // Scatter is speed-scaled and softened by the QB's onTheRun
+                // talent (career builder, 1-99): a scrub QB sprays up to
+                // ~±7° at full sprint; a maxed one up to ~±2.7°.
+                let otr = 0;
+                try {
+                  const C = window.RBC27Career, B = window.RBC27CareerBuilder;
+                  if (C && B && C.inCareerSave()) {
+                    const s = C.state(C.master());
+                    otr = Number(B.effective(s, 0, 50)?.onTheRun) || 0;
+                  }
+                } catch (_) {}
+                const soft = 1 - 0.6 * Math.max(0, Math.min(1, otr / 99));
+                const err = (1.2 + spd * 1.1) * soft * (Math.random() * 2 - 1);
                 inst.gmldirec = (Number(inst.gmldirec) || 0) + err;
               }
             } catch (_) {}
@@ -333,6 +361,6 @@
     }
     window.gml_Script_s_update_ball = wrappedBall;
     if (wrappedDest) window.gml_Script_s_get_destination = wrappedDest;
-    window.ScrambleFix = 'v18';
+    window.ScrambleFix = 'v20';
   }, 500);
 })();
