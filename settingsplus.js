@@ -44,10 +44,41 @@
       window.gml_Script_btn_click_OptionsMatchLength = wrapped;
     };
     patchButton();
+    patchExhButton();
     window.SettingsPlus = 'on';
     console.log('[settingsplus] quarter lengths: 1 / 2 / 3 / 5 / 10 / 12 / 15 minutes');
   }, 500);
 })();
+
+/* Exhibition options screen: the settings pack cycles THAT button from its
+ * own closed-over 4-length list and only relabels 5 Mins. Wrap the native
+ * handler and drive it from the extended cycle instead. */
+function patchExhButton() {
+  const native = window.gml_Script_btn_click_OptionsMatchLength_Exh;
+  if (typeof native !== 'function' || native.__longQuarters) return;
+  const wrapped = function (button) {
+    try {
+      const m = window.RBC27?.master?.();
+      const map = m && m.gmlmap_options;
+      if (m && map != null && map !== -1 && !window.RBC27?.online?.()) {
+        const current = window.ds_map_find_value(map, 'exh_op_matchlength');
+        window.ds_map_set(map, 'exh_op_matchlength', window.RBC27Settings.nextMatchLength(current));
+        const out = window.gml_Script_s_update_options_exh?.(m, button);
+        try { // the native label stops at 5 Mins — rewrite for the long values
+          const v = Number(window.ds_map_find_value(map, 'exh_op_matchlength'));
+          const l = window.yyInst?.(null, null, 100809);
+          if (l && v > 3) l.gmltext = (2 + v) + ' Mins';
+        } catch (_) {}
+        return out;
+      }
+    } catch (e) { console.warn('[settingsplus]', e); }
+    return native.apply(this, arguments);
+  };
+  wrapped.__longQuarters = true;
+  const scripts = window.JSON_game?.Scripts;
+  if (Array.isArray(scripts)) scripts.forEach((f, i) => { if (f === native) scripts[i] = wrapped; });
+  window.gml_Script_btn_click_OptionsMatchLength_Exh = wrapped;
+}
 
 // Bigger dating pool. The events pack rolled a date's name from a 12-name
 // list; every consumer reads RBC27CareerEvents.GF_NAMES live, so swapping

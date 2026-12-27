@@ -1,23 +1,38 @@
-// Throw after scrambling: once the QB tucks and runs (s_qb_run, ball state 5),
-// the native ball update ignores every throwing input, so a scrambled QB can
-// never pass. The engine's own s_qb_revert_throw exists but is never called —
-// and it returns to ball state 0, which pins the ball to the line of scrimmage.
-// This patch watches for a fresh aim gesture while the QB runs (touch down or
-// gamepad stick/handoff button) and re-enters ball state 1 (AIMING) with the
-// drag origin seeded at the gesture. From there the native aiming flow runs
-// unchanged: drag far and release to throw, release with a tiny drag to tuck
-// and run again.
+// Throw after scrambling + free runner steering.
+//
+// Once the QB tucks and runs (s_qb_run, ball state 5), the native ball update
+// ignores throwing input, so a scrambled QB can never pass. The engine's own
+// s_qb_revert_throw exists but is never called — and it returns to ball state
+// 0, which pins the ball to the line of scrimmage. On top of that, the native
+// destination AI only lets GAMEPAD holders steer at state 5; touch players are
+// forced to auto-run straight.
+//
+// This patch fixes both:
+//   TOUCH — drag while scrambling steers the runner freely (mirrors the
+//           gamepad steering branch). A quick tap plants the QB and re-enters
+//           ball state 1 (AIMING); the next drag aims the throw and release
+//           throws it (a short release tucks and runs again).
+//   GAMEPAD — the left stick steers (native). Tapping the scramble button
+//           re-enters aiming; holding it aims, releasing tucks (native flow).
 (() => {
   const wait = setInterval(() => {
-    const native = window.gml_Script_s_update_ball;
-    if (typeof native !== 'function' || typeof window.gml_Script_s_qb_run !== 'function') return;
+    const nativeBall = window.gml_Script_s_update_ball;
+    if (typeof nativeBall !== 'function' || typeof window.gml_Script_s_qb_run !== 'function') return;
     if (window.RBC27H2HGameplay) return; // live H2H owns its own match loop
     clearInterval(wait);
-    let armWasDown = false;
+    let armWasDown = false, tapReverted = false, touchDownAt = 0, aimWasDown = false;
+
+    const pt_dist = (x1, y1, x2, y2) => typeof window.point_distance === 'function' ?
+      window.point_distance(x1, y1, x2, y2) : Math.hypot(x2 - x1, y2 - y1);
+    const pt_dir = (x1, y1, x2, y2) => typeof window.point_direction === 'function' ?
+      window.point_direction(x1, y1, x2, y2) : Math.atan2(y2 - y1, x2 - x1) * 180 / Math.PI;
 
     const holders = inst => {
       if (!inst || !inst.gmlholder || inst.gmlholder === -4) return [];
       return Array.isArray(inst.gmlholder) ? inst.gmlholder : [inst.gmlholder];
+    };
+    const ballInst = () => {
+      try { return window.yyInst?.(null, null, window.global?.gmlmaster_ball) || null; } catch (_) { return null; }
     };
     const pad = () => {
       try {
@@ -33,55 +48,115 @@
           Number(window.ds_map_find_value(h.gmlpmap, 'position')) === 1;
       } catch (_) { return false; }
     });
+    const plantQB = inst => {
+      holders(inst).forEach(h => {
+        if (Number(h?.gmlposition) !== 2) return;
+        h.gmlqb_rushing = false;
+        h.gmlposition = 1;
+        h.hspeed = 0; h.vspeed = 0;
+        if (typeof window.gml_Script_s_set_anim === 'function') {
+          window.gml_Script_s_set_anim(h, inst, 0);
+        }
+      });
+      inst.gmllast_touched_by = inst.gmlholder;
+      if (typeof window.device_mouse_x_to_gui === 'function' &&
+          typeof window.device_mouse_y_to_gui === 'function') {
+        inst.gmlxtouch = window.device_mouse_x_to_gui(0);
+        inst.gmlytouch = window.device_mouse_y_to_gui(0);
+      }
+      inst.gmldragdist = 0;
+      inst.gmlstate = 1; // BALL_AIM_DEADZONE — the native aiming flow takes over
+    };
 
-    const wrapped = function (inst, other) {
+    // ---- ball update: throwing after scramble -------------------------
+    const wrappedBall = function (inst, other) {
       try {
-        if (inst && Number(inst.gmlstate) === 5 && scramblingQB(inst)) {
-          const down = (typeof window.mouse_check_button === 'function' && window.mouse_check_button(1)) ||
-            (() => {
-              const p = pad();
-              try {
-                if (p && Number(p.gmlaxisl_force || 0) > 0.2) return true;
-                if (p && typeof window.gamepad_button_check_released === 'function' &&
-                    window.global?.gmlgp_handoff != null) {
-                  return !!window.gamepad_button_check_released(p.gmlslot, window.global.gmlgp_handoff);
-                }
-              } catch (_) {}
-              return false;
-            })();
-          if (down && !armWasDown &&
-              typeof window.gml_Script_s_can_throw === 'function' &&
-              window.gml_Script_s_can_throw(inst, other) &&
-              typeof window.gml_Script_s_is_touch_allowed === 'function' &&
-              window.gml_Script_s_is_touch_allowed(inst, other)) {
-            holders(inst).forEach(h => {
-              if (Number(h?.gmlposition) !== 2) return;
-              h.gmlqb_rushing = false;
-              h.gmlposition = 1;
-              h.hspeed = 0; h.vspeed = 0;
-              if (typeof window.gml_Script_s_set_anim === 'function') {
-                window.gml_Script_s_set_anim(h, inst, 0);
-              }
-            });
-            inst.gmllast_touched_by = inst.gmlholder;
+        const st = inst ? Number(inst.gmlstate) : -1;
+        if (st !== 5 && st !== 1) { armWasDown = false; tapReverted = false; aimWasDown = false; }
+        if (st === 5 && scramblingQB(inst)) {
+          const down = typeof window.mouse_check_button === 'function' && window.mouse_check_button(1);
+          if (down && !armWasDown) touchDownAt = Date.now();
+          if (!down && armWasDown && Date.now() - touchDownAt < 300) {
+            let can = true;
+            try {
+              can = (typeof window.gml_Script_s_can_throw !== 'function' ||
+                window.gml_Script_s_can_throw(inst, other)) &&
+                (typeof window.gml_Script_s_is_touch_allowed !== 'function' ||
+                window.gml_Script_s_is_touch_allowed(inst, other));
+            } catch (_) {}
+            if (can) { plantQB(inst); tapReverted = true; }
+          }
+          armWasDown = down;
+          // gamepad: tap the scramble button to re-aim
+          try {
+            const p = pad();
+            if (p && typeof window.gamepad_button_check_pressed === 'function' &&
+                (window.gamepad_button_check_pressed(p.gmlslot, 32771) ||
+                 window.gamepad_button_check_pressed(p.gmlslot, 32777))) {
+              plantQB(inst);
+              tapReverted = false;
+            }
+          } catch (_) {}
+          return nativeBall.apply(this, arguments);
+        }
+        if (st === 1 && tapReverted) {
+          // A tap planted the QB. Hold the state until the NEXT touch: the
+          // native aiming flow would instantly re-scramble on a released
+          // finger (dragdist 0). Keep the ball glued to the QB meanwhile.
+          const down = typeof window.mouse_check_button === 'function' && window.mouse_check_button(1);
+          if (down && !aimWasDown) {
             if (typeof window.device_mouse_x_to_gui === 'function' &&
                 typeof window.device_mouse_y_to_gui === 'function') {
               inst.gmlxtouch = window.device_mouse_x_to_gui(0);
               inst.gmlytouch = window.device_mouse_y_to_gui(0);
             }
             inst.gmldragdist = 0;
-            inst.gmlstate = 1; // BALL_AIM_DEADZONE — the native aiming flow takes over
+            tapReverted = false;
+            aimWasDown = true;
+          } else if (!down && aimWasDown) aimWasDown = false;
+          if (tapReverted) {
+            if (typeof window.gml_Script_s_update_ball_offset === 'function') {
+              window.gml_Script_s_update_ball_offset(inst, other);
+            }
+            return; // hold — skip the native release path this frame
           }
-          armWasDown = down;
-          return native.apply(this, arguments);
         }
-        armWasDown = false;
       } catch (e) { console.warn('[scramblefix]', e); }
-      return native.apply(this, arguments);
+      return nativeBall.apply(this, arguments);
     };
+
+    // ---- destination AI: touch steering while scrambling ---------------
+    const nativeDest = window.gml_Script_s_get_destination;
+    const wrappedDest = typeof nativeDest === 'function' ? function (inst, other) {
+      try {
+        if (inst && inst.gmloffense && !window.global?.gmlgamepad &&
+            typeof window.mouse_check_button === 'function' && window.mouse_check_button(1)) {
+          const b = ballInst();
+          const mine = b && Number(b.gmlstate) === 5 &&
+            holders(b).some(h => h === inst || (h && inst && h.id === inst.id));
+          if (mine && typeof window.g_pBuiltIn?.get_mouse_x === 'function') {
+            const mx = window.g_pBuiltIn.get_mouse_x(), my = window.g_pBuiltIn.get_mouse_y();
+            const d = pt_dist(inst.x, inst.y, mx, my);
+            if (d > 12) {
+              inst.gmljdir = pt_dir(inst.x, inst.y, mx, my);
+              inst.gmljforce = Math.min(1, Math.max(0.4, d / 40));
+              return; // steering — skip the straight-line auto-run AI
+            }
+          }
+        }
+      } catch (e) { console.warn('[scramblefix] steer', e); }
+      return nativeDest.apply(this, arguments);
+    } : null;
+
     const scripts = window.JSON_game?.Scripts;
-    if (Array.isArray(scripts)) scripts.forEach((f, i) => { if (f === native) scripts[i] = wrapped; });
-    window.gml_Script_s_update_ball = wrapped;
+    if (Array.isArray(scripts)) {
+      scripts.forEach((f, i) => {
+        if (f === nativeBall) scripts[i] = wrappedBall;
+        if (wrappedDest && f === nativeDest) scripts[i] = wrappedDest;
+      });
+    }
+    window.gml_Script_s_update_ball = wrappedBall;
+    if (wrappedDest) window.gml_Script_s_get_destination = wrappedDest;
     window.ScrambleFix = 'on';
   }, 500);
 })();

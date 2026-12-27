@@ -48,7 +48,7 @@
       } catch (e) { console.warn('[careerfix]', e); }
       return interested.apply(this, arguments);
     };
-    window.CareerFix = 'v12';
+    window.CareerFix = 'v13';
     clearInterval(wait);
   }, 500);
 })();
@@ -287,32 +287,57 @@
   }, 200);
 })();
 
-/* ---- Player card GPA shows the career HUD's real GPA ----------------
+/* ---- Player card + stat reports show the career HUD's real GPA ------
  * The profile card converts the legacy native percent_grade (0-100 school
  * grade) into GPA, but the career mod tracks its own s.gpa (library nights,
  * dean's list, suspension checks). The two never sync, so the card said
- * 2.7 while the HUD said 3.5+. On the career player's own card, show the
- * career GPA. Every other player keeps the native conversion.
+ * 2.7 while the HUD said 3.5+. Every GPA display funnels through two
+ * functions — s_gpa_from_percent_grade (the profile card, pmap via the
+ * screen instance) and s_gpa_string ($gpa templates in reports/texts,
+ * pmap as argument2). Override both, ONLY for the career player's own map
+ * (identity check against the roster's state-keyed map), so teammates and
+ * CPU players keep native grades.
  * ------------------------------------------------------------------- */
 (() => {
   const wait = setInterval(() => {
-    const native = window.gml_Script_s_gpa_from_percent_grade;
     const C = window.RBC27Career;
-    if (typeof native !== 'function' || !C || typeof C.exists !== 'function') return;
+    if (!C || typeof C.qb !== 'function' || typeof C.state !== 'function') return;
+    const nativeConv = window.gml_Script_s_gpa_from_percent_grade;
+    const nativeStr = window.gml_Script_s_gpa_string;
+    if (typeof nativeConv !== 'function' || typeof nativeStr !== 'function') return;
     clearInterval(wait);
-    const wrapped = function (_inst, _other, grade) {
+    const careerGpa = pmap => {
       try {
         const m = C.master?.();
-        const s = m && C.state?.(m);
-        const pmap = _inst && _inst.gmlpmap;
-        if (s && typeof s.gpa === 'number' && pmap && C.exists(pmap)) {
-          return Math.round(s.gpa * 10) / 10;
-        }
-      } catch (e) { console.warn('[careerfix] gpa card', e); }
-      return native.apply(this, arguments);
+        if (!m || pmap == null) return null;
+        const qb = C.qb(m);
+        if (!qb || pmap !== qb) return null;
+        const s = C.state(m);
+        return s && typeof s.gpa === 'number' ? Math.round(s.gpa * 10) / 10 : null;
+      } catch (_) { return null; }
     };
-    const scripts = window.JSON_game?.Scripts;
-    if (Array.isArray(scripts)) scripts.forEach((f, i) => { if (f === native) scripts[i] = wrapped; });
-    window.gml_Script_s_gpa_from_percent_grade = wrapped;
+    const fmt = g => (typeof window.string_format === 'function' ?
+      window.string_format(g, 1, 1) : g.toFixed(1));
+    const conv = function (_inst, _other, grade) {
+      try {
+        const g = careerGpa(_inst && _inst.gmlpmap);
+        if (g != null) return g;
+      } catch (e) { console.warn('[careerfix] gpa card', e); }
+      return nativeConv.apply(this, arguments);
+    };
+    const str = function (_inst, _other, pmap) {
+      try {
+        const g = careerGpa(pmap);
+        if (g != null) return fmt(g);
+      } catch (e) { console.warn('[careerfix] gpa string', e); }
+      return nativeStr.apply(this, arguments);
+    };
+    const patch = (native, wrapped) => {
+      const scripts = window.JSON_game?.Scripts;
+      if (Array.isArray(scripts)) scripts.forEach((f, i) => { if (f === native) scripts[i] = wrapped; });
+      return wrapped;
+    };
+    window.gml_Script_s_gpa_from_percent_grade = patch(nativeConv, conv);
+    window.gml_Script_s_gpa_string = patch(nativeStr, str);
   }, 500);
 })();
