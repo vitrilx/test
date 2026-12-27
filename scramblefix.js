@@ -97,6 +97,18 @@
     };
 
 
+    // Native tuck (s_qb_run) no-ops unless the holder is in anim 11 — but our
+    // run-plant keeps the run anim (2), so the tiny-drag tuck silently died
+    // and left the ball frozen in state 0. Force the tuck in that context.
+    const nativeQbRun = window.gml_Script_s_qb_run;
+    const wrappedQbRun = function (inst, other, force) {
+      try {
+        if (!force && runAim && inst && Number(inst.gmlstate) === 1) force = true;
+      } catch (_) {}
+      return nativeQbRun.call(this, inst, other, force);
+    };
+    window.gml_Script_s_qb_run = wrappedQbRun;
+
     // ---- ball update: throwing after scramble -------------------------
     const wrappedBall = function (inst, other) {
       try {
@@ -232,10 +244,11 @@
       scripts.forEach((f, i) => {
         if (f === nativeBall) scripts[i] = wrappedBall;
         if (wrappedDest && f === nativeDest) scripts[i] = wrappedDest;
+        if (nativeQbRun && f === nativeQbRun) scripts[i] = wrappedQbRun;
       });
     }
     window.gml_Script_s_update_ball = wrappedBall;
     if (wrappedDest) window.gml_Script_s_get_destination = wrappedDest;
-    window.ScrambleFix = 'v13';
+    window.ScrambleFix = 'v14';
   }, 500);
 })();
