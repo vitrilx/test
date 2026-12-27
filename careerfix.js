@@ -48,7 +48,7 @@
       } catch (e) { console.warn('[careerfix]', e); }
       return interested.apply(this, arguments);
     };
-    window.CareerFix = 'v6';
+    window.CareerFix = 'v7';
     clearInterval(wait);
   }, 500);
 })();
@@ -159,6 +159,36 @@
         return result;
       };
       return nativeOpen.apply(this, arguments);
+    };
+  }, 500);
+})();
+
+// Franchise roster screen: the cards render in the club array's raw order, and
+// the NFL draft and free agency simply append, so a WR can end up behind the
+// kicker and punter instead of grouped with the receivers. The franchise
+// core's ceiling(s) runs on every roster-screen render, so use it to keep the
+// user's club sorted by position (stable; strongest first within a group).
+// In-place and idempotent — the saved state inherits the order too.
+(() => {
+  const ORDER = ['QB', 'RB', 'WR', 'TE', 'OL', 'DL', 'OLB', 'MLB', 'DB', 'S', 'K', 'P'];
+  const wait = setInterval(() => {
+    const api = window.RBC27FranchiseCore;
+    if (!api || typeof api.ceiling !== 'function') return;
+    clearInterval(wait);
+    const nativeCeiling = api.ceiling;
+    const slot = p => {
+      const i = ORDER.indexOf(p && p.pos);
+      return i < 0 ? ORDER.length : i; // unknown/garbage positions render last
+    };
+    api.ceiling = function (s) {
+      try {
+        const club = s && Number.isInteger(s.user) && Array.isArray(s.teams) ? s.teams[s.user] : null;
+        if (Array.isArray(club)) {
+          club.sort((a, b) => (slot(a) - slot(b)) ||
+            (Number(b && b.ovr) || 0) - (Number(a && a.ovr) || 0));
+        }
+      } catch (e) { console.warn('[careerfix] franchise roster order', e); }
+      return nativeCeiling.apply(this, arguments);
     };
   }, 500);
 })();
