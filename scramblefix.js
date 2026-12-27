@@ -32,6 +32,8 @@
       } catch (_) { return false; }
     };
     let armWasDown = false, tapReverted = false, touchDownAt = 0, aimWasDown = false;
+    let runAim = false; // aiming after a scramble tap — throws carry a speed penalty
+    let downX = 0, downY = 0; // where the scramble touch started
 
     const pt_dist = (x1, y1, x2, y2) => typeof window.point_distance === 'function' ?
       window.point_distance(x1, y1, x2, y2) : Math.hypot(x2 - x1, y2 - y1);
@@ -74,10 +76,8 @@
         if (Number(h?.gmlposition) !== 2) return;
         h.gmlqb_rushing = false;
         h.gmlposition = 1;
-        h.hspeed = 0; h.vspeed = 0;
-        if (typeof window.gml_Script_s_set_anim === 'function') {
-          window.gml_Script_s_set_anim(h, inst, 0);
-        }
+        // Throw on the run: keep momentum (no hard plant, no anim reset).
+        runAim = true;
       });
       inst.gmllast_touched_by = inst.gmlholder;
       if (typeof window.device_mouse_x_to_gui === 'function' &&
@@ -89,21 +89,63 @@
       inst.gmlstate = 1; // BALL_AIM_DEADZONE — the native aiming flow takes over
     };
 
+    // Flick throw: release the ball immediately along the flick direction via
+    // the native s_throw_ball, with a speed-scaled accuracy penalty.
+    const flickThrow = (inst, other, drag, dir) => {
+      try {
+        const h = holders(inst)[0];
+        const spd = h ? Math.hypot(Number(h.hspeed) || 0, Number(h.vspeed) || 0) : 0;
+        inst.gmldirec = dir;
+        inst.gmldragdist = Math.min(100, drag);
+        inst.gmlxtouch = downX;
+        inst.gmlytouch = downY;
+        if (h) h.gmlqb_rushing = false; // passer posture for the throw
+        if (typeof window.gml_Script_s_throw_ball === 'function') {
+          window.gml_Script_s_throw_ball(inst, other);
+          if (spd > 0.3) {
+            const err = Math.min(10, 2 + spd * 1.6) * (Math.random() * 2 - 1);
+            inst.gmldirec = (Number(inst.gmldirec) || 0) + err;
+          }
+          runAim = false;
+          return true;
+        }
+        if (h) h.gmlqb_rushing = true; // couldn't throw — stay a runner
+      } catch (e) { console.warn('[scramblefix] flick', e); }
+      return false;
+    };
+
     // ---- ball update: throwing after scramble -------------------------
     const wrappedBall = function (inst, other) {
       try {
         if (h2hBusy()) return nativeBall.apply(this, arguments);
         const st = inst ? Number(inst.gmlstate) : -1;
-        if (st !== 5 && st !== 1) { armWasDown = false; tapReverted = false; aimWasDown = false; }
+        if (st !== 5 && st !== 1) { armWasDown = false; tapReverted = false; aimWasDown = false; runAim = false; }
         if (st === 5 && scramblingQB(inst)) {
+          runAim = false;
+          aimWasDown = false; // tuck path jumps 1->5 without a non-aim frame
+          tapReverted = false;
           const down = typeof window.mouse_check_button === 'function' && window.mouse_check_button(1);
-          if (down && !armWasDown) touchDownAt = Date.now();
-          if (!down && armWasDown && Date.now() - touchDownAt < 300) {
-            // Don't gate on s_can_throw — during a scramble the holder is
-            // position 2, so can_throw always refuses (it demands position 1).
-            // Plant first; the native aiming flow re-scrambles if truly invalid.
-            plantQB(inst);
-            tapReverted = true;
+          const mx = (down || armWasDown) && typeof window.device_mouse_x_to_gui === 'function' ?
+            window.device_mouse_x_to_gui(0) : downX;
+          const my = (down || armWasDown) && typeof window.device_mouse_y_to_gui === 'function' ?
+            window.device_mouse_y_to_gui(0) : downY;
+          if (down && !armWasDown) { touchDownAt = Date.now(); downX = mx; downY = my; }
+          if (!down && armWasDown) {
+            const elapsed = Date.now() - touchDownAt;
+            const drag = pt_dist(downX, downY, mx, my);
+            if (drag >= 80 && elapsed < 350) {
+              // FLICK THROW — fast long drag while scrambling = throw on the
+              // run, straight along the flick, with a speed-based accuracy hit.
+              if (flickThrow(inst, other, drag, pt_dir(downX, downY, mx, my))) return;
+            } else if (elapsed < 300 && drag < 80) {
+              // TAP — enter aim mode without stopping (throw on the run).
+              // Don't gate on s_can_throw — during a scramble the holder is
+              // position 2, so can_throw always refuses (it demands position 1).
+              // Plant first; the native aiming flow re-scrambles if truly invalid.
+              plantQB(inst);
+              tapReverted = true;
+            }
+            // else: slow short release = steering ended, keep running
           }
           armWasDown = down;
           // gamepad: tap the scramble button to re-aim
@@ -119,10 +161,15 @@
           return nativeBall.apply(this, arguments);
         }
         if (st === 1 && tapReverted) {
-          // A tap planted the QB. Hold the state until the NEXT touch: the
-          // native aiming flow would instantly re-scramble on a released
-          // finger (dragdist 0). Keep the ball glued to the QB meanwhile.
+          // A tap planted the QB mid-run. Hold the state until the NEXT touch:
+          // the native aiming flow would instantly re-scramble on a released
+          // finger (dragdist 0). He keeps running (gently slowing) with the
+          // ball glued — that's the throw-on-the-run window.
           const down = typeof window.mouse_check_button === 'function' && window.mouse_check_button(1);
+          if (runAim) {
+            const h = holders(inst)[0];
+            if (h) { h.hspeed = (Number(h.hspeed) || 0) * 0.97; h.vspeed = (Number(h.vspeed) || 0) * 0.97; }
+          }
           if (down && !aimWasDown) {
             if (typeof window.device_mouse_x_to_gui === 'function' &&
                 typeof window.device_mouse_y_to_gui === 'function') {
@@ -139,6 +186,28 @@
             }
             return; // hold — skip the native release path this frame
           }
+        }
+        if (st === 1 && runAim && !tapReverted) {
+          // Throw-on-the-run: if the native aiming flow just released the ball,
+          // bend its direction by a speed-scaled error (lower accuracy while
+          // moving), then clear the flag. Speed is captured BEFORE the native
+          // call — s_throw_ball clears the holder.
+          let spd = 0;
+          try {
+            const h = holders(inst)[0];
+            spd = h ? Math.hypot(Number(h.hspeed) || 0, Number(h.vspeed) || 0) : 0;
+          } catch (_) {}
+          const r = nativeBall.apply(this, arguments);
+          if (Number(inst.gmlstate) === 3) {
+            try {
+              if (spd > 0.3) {
+                const err = Math.min(10, 2 + spd * 1.6) * (Math.random() * 2 - 1);
+                inst.gmldirec = (Number(inst.gmldirec) || 0) + err;
+              }
+            } catch (_) {}
+            runAim = false;
+          }
+          return r;
         }
       } catch (e) { console.warn('[scramblefix]', e); }
       return nativeBall.apply(this, arguments);
@@ -189,6 +258,6 @@
     }
     window.gml_Script_s_update_ball = wrappedBall;
     if (wrappedDest) window.gml_Script_s_get_destination = wrappedDest;
-    window.ScrambleFix = 'v6';
+    window.ScrambleFix = 'v7';
   }, 500);
 })();
