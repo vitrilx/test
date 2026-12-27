@@ -117,7 +117,20 @@
       try {
         if (flightRP && inst && Number(inst.gmlstate) !== 3) {
           flightRP = false;
-          setRunningPlay(true); // hand resolution back to the run pipeline
+          if (Number(inst.gmlstate) === 13) {
+            // Our thrown pass hit the turf inside the field. The native rule
+            // marks ANY offense-grounded ball as a fumble (state 13, live
+            // recovery scrum). A real incomplete is state 7 (the OOB path —
+            // message switch maps it to match_Incomplete, play dead, next
+            // down). Convert; keep running_play=false like a native pass.
+            try {
+              inst.gmlstate = 7;
+              inst.gmlvelocity = 0;
+              inst.gmlzvel = 0;
+            } catch (_) {}
+          } else {
+            setRunningPlay(true); // caught/carried: hand resolution back to the run pipeline
+          }
         }
         if (h2hBusy()) return nativeBall.apply(this, arguments);
         const st = inst ? Number(inst.gmlstate) : -1;
@@ -226,7 +239,18 @@
           return r;
         }
       } catch (e) { console.warn('[scramblefix]', e); }
-      return nativeBall.apply(this, arguments);
+      const r = nativeBall.apply(this, arguments);
+      try {
+        // Same-frame landing: the movement step can flip our airborne pass to
+        // state 13 mid-call — convert before any recovery logic sees it.
+        if (flightRP && inst && Number(inst.gmlstate) === 13) {
+          flightRP = false;
+          inst.gmlstate = 7;
+          inst.gmlvelocity = 0;
+          inst.gmlzvel = 0;
+        }
+      } catch (_) {}
+      return r;
     };
 
     // ---- destination AI: touch steering while scrambling ---------------
@@ -275,6 +299,6 @@
     }
     window.gml_Script_s_update_ball = wrappedBall;
     if (wrappedDest) window.gml_Script_s_get_destination = wrappedDest;
-    window.ScrambleFix = 'v16';
+    window.ScrambleFix = 'v17';
   }, 500);
 })();
