@@ -11,11 +11,11 @@
  *   window.FieldStormTest()    — run the whole sequence right now
  *   window.FieldStormProbe()   — dump geometry + dummy render fields
  *   window.FieldStormCleanup() — despawn all storm fans
- * Stamp: window.FieldStorm = 'v5'
+ * Stamp: window.FieldStorm = 'v6'
  * ============================================================ */
 (() => {
   'use strict';
-  window.FieldStorm = 'v5';
+  window.FieldStorm = 'v6';
 
   const THRESHOLD = 6; // opponent-strength edge needed for an "upset"
   const STORM_MS = 16000;
@@ -85,6 +85,41 @@
     return true;
   };
 
+  // ---- fan textures ------------------------------------------------
+  // obj_dummy's Draw hardcodes one sprite (the yellow pillar) and ignores
+  // sprite_index, and its DrawBegin paints the practice range-boxes. Patch
+  // both in the object registry so each fan renders a real player body.
+  const fanIds = new Set();
+  const fanSprites = new Map(); // id -> body sprite
+  let fanTexReady = false;
+  const patchDummyDraw = () => {
+    try {
+      const def = (window.JSON_game?.GMObjects || []).find(o => o && o.pName === 'obj_dummy');
+      if (!def || typeof def.DrawEvent !== 'function') return;
+      const nativeDraw = def.DrawEvent;
+      def.DrawEvent = function (inst, other) {
+        try {
+          if (inst && fanIds.has(String(inst.id))) {
+            const spr = fanSprites.get(String(inst.id));
+            if (spr != null && typeof window.draw_sprite_ext === 'function') {
+              window.draw_sprite_ext(inst, spr, 1, inst.x, inst.y, 2, 2, 0, 16777215, 1);
+              return;
+            }
+          }
+        } catch (_) {}
+        return nativeDraw.apply(this, arguments);
+      };
+      if (typeof def.DrawEventBegin === 'function') {
+        const nativeBegin = def.DrawEventBegin;
+        def.DrawEventBegin = function (inst, other) {
+          try { if (inst && fanIds.has(String(inst.id))) return; } catch (_) {}
+          return nativeBegin.apply(this, arguments);
+        };
+      }
+      fanTexReady = true;
+    } catch (e) { console.warn('[fieldstorm] draw patch failed', e); }
+  };
+
   const steerAll = () => {
     for (const m of movers) {
       try {
@@ -127,7 +162,10 @@
     if (spawnBatchTimer) { clearTimeout(spawnBatchTimer); spawnBatchTimer = null; }
     for (const f of fans) {
       try {
-        const d = window.yyInst(null, null, f && f.id != null ? f.id : f);
+        const id = f && f.id != null ? f.id : f;
+        fanIds.delete(String(id));
+        fanSprites.delete(String(id));
+        const d = window.yyInst(null, null, id);
         if (d && typeof window.instance_destroy === 'function') window.instance_destroy(d);
       } catch (_) {}
     }
@@ -146,15 +184,30 @@
         if (s != null && s !== -4) sprites.push(s);
       }
     } catch (_) {}
-    // 1) the human team jogs to a celebration huddle at midfield
-    const team = humanPlayers(cont);
-    for (const p of team) {
-      const ang = Math.random() * Math.PI * 2;
-      const rad = 15 + Math.random() * 90;
-      movers.push({ ref: p, tx: MID.x + Math.cos(ang) * rad, ty: MID.y + Math.sin(ang) * rad * 0.7 });
-    }
+    if (!fanTexReady) patchDummyDraw();
+    // 1) CUTSCENE: both teams gather at midfield — winners huddle inside,
+    //    losers form the handshake ring around them
+    const humanIsOffense = Number(cont.gmlpossession) === Number(cont.gmlhuman_team);
+    let winners = [], losers = [];
+    try {
+      const list = window.GetWithArray(window.YYASSET_REF ? window.YYASSET_REF(0x0000006c) : null) || [];
+      for (const p of list) {
+        if (!p || p.x == null) continue;
+        const isHuman = !!p.gmloffense === humanIsOffense;
+        const ang = Math.random() * Math.PI * 2;
+        if (isHuman) {
+          const rad = 15 + Math.random() * 90;
+          movers.push({ ref: p, tx: MID.x + Math.cos(ang) * rad, ty: MID.y + Math.sin(ang) * rad * 0.7 });
+          winners.push(p);
+        } else {
+          const rad = 115 + Math.random() * 55;
+          movers.push({ ref: p, tx: MID.x + Math.cos(ang) * rad, ty: MID.y + Math.sin(ang) * rad * 0.7 });
+          losers.push(p);
+        }
+      }
+    } catch (_) {}
     // 2) fans spawn on both sidelines in small batches (no spawn hitch) and
-    //    rush the huddle in a wide multi-ring swarm
+    //    rush the huddle in a wide multi-ring swarm outside the players
     let spawnedCount = 0;
     const spawnBatch = () => {
       try {
@@ -164,16 +217,21 @@
           const top = i % 2 === 0;
           const y = top ? 100 + Math.random() * 40 : 470 + Math.random() * 40;
           const ang = Math.random() * Math.PI * 2;
-          const rad = 60 + Math.random() * 230; // wide swarm around the huddle
+          const rad = 180 + Math.random() * 110; // outside the player rings
           const id = trackedSpawn(cont, other, x, y, sprites);
-          if (id != null) fans.push({ id, tx: MID.x + Math.cos(ang) * rad, ty: MID.y + Math.sin(ang) * rad * 0.6 });
+          if (id != null) {
+            fans.push({ id, tx: MID.x + Math.cos(ang) * rad, ty: MID.y + Math.sin(ang) * rad * 0.6 });
+            const sid = String(id);
+            fanIds.add(sid);
+            if (sprites.length) fanSprites.set(sid, sprites[Math.floor(Math.random() * sprites.length)]);
+          }
         }
       } catch (e) { console.warn('[fieldstorm]', e); }
       if (spawnedCount < FAN_COUNT) spawnBatchTimer = setTimeout(spawnBatch, 40);
     };
     spawnBatch();
     try { if (typeof window.gml_Script_s_sound_audience_fg === 'function') window.gml_Script_s_sound_audience_fg(cont, other); } catch (_) {}
-    console.log('[fieldstorm] fans rushing midfield (' + team.length + ' players, up to ' + FAN_COUNT + ' incoming)');
+    console.log('[fieldstorm] cutscene: ' + winners.length + ' winners + ' + losers.length + ' losers at midfield, fans incoming (' + (fanTexReady ? 'textured' : 'dummies') + ')');
     if (steerTimer) clearInterval(steerTimer);
     steerTimer = setInterval(steerAll, 60);
     const started = Date.now();
