@@ -28,8 +28,18 @@
       window.point_direction(x1, y1, x2, y2) : Math.atan2(y2 - y1, x2 - x1) * 180 / Math.PI;
 
     const holders = inst => {
-      if (!inst || !inst.gmlholder || inst.gmlholder === -4) return [];
-      return Array.isArray(inst.gmlholder) ? inst.gmlholder : [inst.gmlholder];
+      const H = inst && inst.gmlholder;
+      if (!H || H === -4) return [];
+      // gmlholder is a raw instance ID (number) at runtime — resolve it.
+      const resolve = e => {
+        if (e == null || e === -4) return null;
+        if (typeof e === 'number' || typeof e === 'bigint') {
+          try { return window.yyInst?.(null, null, e) || null; } catch (_) { return null; }
+        }
+        return e;
+      };
+      const list = Array.isArray(H) ? H : [H];
+      return list.map(resolve).filter(Boolean);
     };
     const ballInst = () => {
       try { return window.yyInst?.(null, null, window.global?.gmlmaster_ball) || null; } catch (_) { return null; }

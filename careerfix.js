@@ -311,7 +311,12 @@
         const m = C.master?.();
         if (!m || pmap == null) return null;
         const qb = C.qb(m);
-        if (!qb || pmap !== qb) return null;
+        // Identity normally works, but the card's map can be a content clone
+        // of the roster map — so also accept any map carrying the career
+        // player marker.
+        let marked = false;
+        try { marked = !!(window.ds_map_find_value && window.ds_map_find_value(pmap, 'rb_player_career') != null); } catch (_) {}
+        if (!marked && (!qb || pmap !== qb)) return null;
         const s = C.state(m);
         return s && typeof s.gpa === 'number' ? Math.round(s.gpa * 10) / 10 : null;
       } catch (_) { return null; }
