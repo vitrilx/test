@@ -18,8 +18,19 @@
   const wait = setInterval(() => {
     const nativeBall = window.gml_Script_s_update_ball;
     if (typeof nativeBall !== 'function' || typeof window.gml_Script_s_qb_run !== 'function') return;
-    if (window.RBC27H2HGameplay) return; // live H2H owns its own match loop
     clearInterval(wait);
+    // The site's H2H module exists from boot — only defer to it while an
+    // H2H MATCH is actually live, never just because the module is loaded.
+    const h2hBusy = () => {
+      try {
+        const H = window.RBC27H2HGameplay;
+        if (!H) return false;
+        if (H.active === true || H.inMatch === true || H.matchActive === true) return true;
+        const fs = H.finalScore; // getter — null/undefined while idle
+        if (fs != null && typeof fs !== 'function') return true;
+        return false;
+      } catch (_) { return false; }
+    };
     let armWasDown = false, tapReverted = false, touchDownAt = 0, aimWasDown = false;
 
     const pt_dist = (x1, y1, x2, y2) => typeof window.point_distance === 'function' ?
@@ -81,6 +92,7 @@
     // ---- ball update: throwing after scramble -------------------------
     const wrappedBall = function (inst, other) {
       try {
+        if (h2hBusy()) return nativeBall.apply(this, arguments);
         const st = inst ? Number(inst.gmlstate) : -1;
         if (st !== 5 && st !== 1) { armWasDown = false; tapReverted = false; aimWasDown = false; }
         if (st === 5 && scramblingQB(inst)) {
@@ -139,7 +151,7 @@
     const nativeDest = window.gml_Script_s_get_destination;
     const wrappedDest = typeof nativeDest === 'function' ? function (inst, other) {
       try {
-        if (inst && inst.gmloffense && !window.global?.gmlgamepad &&
+        if (!h2hBusy() && inst && inst.gmloffense && !window.global?.gmlgamepad &&
             typeof window.mouse_check_button === 'function' && window.mouse_check_button(1)) {
           const b = ballInst();
           const mine = b && Number(b.gmlstate) === 5 &&
@@ -167,6 +179,6 @@
     }
     window.gml_Script_s_update_ball = wrappedBall;
     if (wrappedDest) window.gml_Script_s_get_destination = wrappedDest;
-    window.ScrambleFix = 'on';
+    window.ScrambleFix = 'v4';
   }, 500);
 })();
