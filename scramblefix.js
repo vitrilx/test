@@ -390,6 +390,27 @@
 
     // ---- destination AI: touch steering while scrambling ---------------
     const nativeDest = window.gml_Script_s_get_destination;
+    // Stable man-coverage assignments: each DB/LB keeps his receiver until
+    // the receiver is gone (destroyed, carrier, or no longer offense).
+    // Re-picking "nearest" every frame made DBs swap targets mid-route.
+    const covMap = new Map(); // defender id -> receiver instance
+    const pickCoverTarget = (inst, H, players) => {
+      let t = covMap.get(inst.id);
+      const live = new Set();
+      for (const o of players) live.add(o.id);
+      if (t && live.has(t.id) && t.gmloffense === true && t.id !== H.id) return t;
+      const claimed = new Set();
+      for (const v of covMap.values()) if (v !== t) claimed.add(v.id);
+      let best = null, bs = 1e18;
+      for (const o of players) {
+        if (o.gmloffense !== true || o.id === H.id) continue;
+        const d = pt_dist(inst.x, inst.y, Number(o.x), Number(o.y));
+        const score = d + (claimed.has(o.id) ? 500 : 0) + ((Number(inst.id) * 7 + Number(o.id) * 13) % 29);
+        if (score < bs) { bs = score; best = o; }
+      }
+      if (best) covMap.set(inst.id, best); else covMap.delete(inst.id);
+      return best;
+    };
     const contRef = () => { try { return (window.GetWithArray(window.YYASSET_REF ? window.YYASSET_REF(0x00000069) : null) || [])[0] || null; } catch (_) { return null; } };
     const wrappedDest = typeof nativeDest === 'function' ? function (inst, other) {
       try {
@@ -434,54 +455,51 @@
               }
             }
           } else if (b) {
-            // DEFENSE — realism fixes:
-            // 1) D-line pass rush: while the QB holds the ball POST-SNAP
-            //    (aim/carry states — never state 0, that's pre-snap and made
-            //    the line jump before the snap), push the rush force past the
-            //    native 1.0 cap so pressure arrives like a real pass rush.
-            if (Number(inst.gmlposition) === 6 && (st === 1 || st === 2 || st === 5)) {
-              const r = nativeDest.apply(this, arguments); // native sets the beeline
-              try { inst.gmljforce = 1.28; } catch (_) {}
-              return r;
-            }
-            // 2) scramble defense: the native sends EVERY defender to the QB
-            //    at force 1.0 — a developed carrier just outruns them. Every
-            //    defender now leads the carrier's future position (spread
-            //    intercept points so they surround, not conga-line) with a
-            //    force boost that closes the speed gap.
-            if ((st === 5 || st === 9) && H) {
-              const dCarrier = pt_dist(inst.x, inst.y, Number(H.x), Number(H.y));
-              if (Number(inst.gmlposition) >= 7 && dCarrier > 240) {
-                // Far DB/LB: the native pursuit NEVER covers receivers once the
-                // QB scrambles — it chases the carrier (and crawls at 0.1 while
-                // the ball is behind the LoS). Run explicit man coverage here:
-                // shadow the nearest non-carrier receiver, goal-side.
-                let best = null, bd = 1e9;
-                try {
-                  const players = window.GetWithArray(window.YYASSET_REF ? window.YYASSET_REF(0x0000006c) : null) || [];
-                  for (const o of players) {
-                    if (!o || o.gmloffense !== true || o.id === H.id) continue;
-                    const d = pt_dist(inst.x, inst.y, Number(o.x), Number(o.y));
-                    if (d < bd) { bd = d; best = o; }
-                  }
-                } catch (_) {}
+            // DEFENSE — realism fixes. Post-snap (offense holds the ball):
+            // the D-LINE rushes the QB; EVERY DB/LB runs tight man coverage
+            // on a receiver (stable 1-on-1, goal-side shadow, fast close,
+            // then mirror). The native sent everyone to the QB — receivers
+            // ran free and scrambles were unguardable. Coverage releases to
+            // spread pursuit only when the carrier gets past the LoS.
+            if (H && H.gmloffense === true && (st === 1 || st === 2 || st === 5)) {
+              const cont = contRef();
+              const dir = Number(cont ? cont.gmldrivedir : 1) || 1;
+              const scrimX = cont ? Number(cont.gmlx_scrim) : NaN;
+              const beyond = isFinite(scrimX) && (dir > 0 ? Number(H.x) > scrimX + 12 : Number(H.x) < scrimX - 12);
+              const pos = Number(inst.gmlposition);
+              if (beyond) {
+                // RUN DEFENSE: lead the carrier's future position (spread
+                // intercept points so they surround, not conga-line).
+                const dCarrier = pt_dist(inst.x, inst.y, Number(H.x), Number(H.y));
+                const lead = Math.min(14, dCarrier / 12); // frames ahead
+                const spreadX = ((Number(inst.id) * 37) % 61) - 30;
+                const spreadY = ((Number(inst.id) * 53) % 41) - 20;
+                const tx = Number(H.x) + (Number(H.hspeed) || 0) * lead + spreadX;
+                const ty = Number(H.y) + (Number(H.vspeed) || 0) * lead + spreadY;
+                inst.gmljdir = pt_dir(inst.x, inst.y, tx, ty);
+                inst.gmljforce = Math.max(Number(inst.gmljforce) || 0, dCarrier < 150 ? 1.35 : 1.2);
+                return;
+              }
+              if (pos === 6) {
+                // D-line pass rush: push past the native 1.0 force cap so
+                // pressure arrives like a real pass rush.
+                const r = nativeDest.apply(this, arguments); // native sets the beeline
+                try { inst.gmljforce = 1.28; } catch (_) {}
+                return r;
+              }
+              if (pos >= 7) {
+                // TIGHT MAN COVERAGE
+                const players = window.GetWithArray(window.YYASSET_REF ? window.YYASSET_REF(0x0000006c) : null) || [];
+                const best = pickCoverTarget(inst, H, players);
                 if (best) {
-                  const dir = Number(contRef() ? contRef().gmldrivedir : 1) || 1;
                   const tx = Number(best.x) + dir * 16; // deeper than the receiver
                   const ty = Number(best.y);
+                  const bd = pt_dist(inst.x, inst.y, Number(best.x), Number(best.y));
                   inst.gmljdir = pt_dir(inst.x, inst.y, tx, ty);
-                  inst.gmljforce = Math.min(1, Math.max(0.6, bd / 60));
+                  inst.gmljforce = bd > 120 ? 1.3 : bd > 50 ? 1.15 : 1.02;
                   return;
                 }
               }
-              const lead = Math.min(14, dCarrier / 12); // frames ahead
-              const spreadX = ((Number(inst.id) * 37) % 61) - 30;
-              const spreadY = ((Number(inst.id) * 53) % 41) - 20;
-              const tx = Number(H.x) + (Number(H.hspeed) || 0) * lead + spreadX;
-              const ty = Number(H.y) + (Number(H.vspeed) || 0) * lead + spreadY;
-              inst.gmljdir = pt_dir(inst.x, inst.y, tx, ty);
-              inst.gmljforce = Math.max(Number(inst.gmljforce) || 0, dCarrier < 150 ? 1.35 : 1.2);
-              return;
             }
           }
         }
@@ -500,6 +518,6 @@
     }
     window.gml_Script_s_update_ball = wrappedBall;
     if (wrappedDest) window.gml_Script_s_get_destination = wrappedDest;
-    window.ScrambleFix = 'v28';
+    window.ScrambleFix = 'v29';
   }, 500);
 })();
