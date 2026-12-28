@@ -474,30 +474,20 @@
             }
           } else if (b) {
             // DEFENSE — realism fixes. Post-snap (offense holds the ball):
-            // the D-LINE rushes the QB; EVERY DB/LB runs tight man coverage
-            // on a receiver (stable 1-on-1, goal-side shadow, fast close,
-            // then mirror). The native sent everyone to the QB — receivers
-            // ran free and scrambles were unguardable. Coverage releases to
-            // spread pursuit only when the carrier gets past the LoS.
+            // the D-LINE rushes; EVERY DB/LB runs tight man coverage on a
+            // receiver (stable 1-on-1, goal-side shadow, fast close, then
+            // mirror) — INCLUDING on scramble plays while a throw is still
+            // live (QB behind the LoS). Only when the QB crosses the LoS
+            // (throw physically impossible — the tuck guard takes over) or
+            // the carrier is a runner does coverage release to pursuit.
             if (H && H.gmloffense === true && (st === 1 || st === 2 || st === 5)) {
               const cont = contRef();
               const dir = Number(cont ? cont.gmldrivedir : 1) || 1;
               const scrimX = cont ? Number(cont.gmlx_scrim) : NaN;
-              const beyond = isFinite(scrimX) && (dir > 0 ? Number(H.x) > scrimX + 12 : Number(H.x) < scrimX - 12);
+              const pastLoS = isFinite(scrimX) && (dir > 0 ? Number(H.x) > scrimX + 12 : Number(H.x) < scrimX - 12);
+              const throwLive = st === 1 || st === 2 ||
+                (st === 5 && H.gmlqb_rushing === true && Number(H.gmlposition) === 2);
               const pos = Number(inst.gmlposition);
-              if (beyond) {
-                // RUN DEFENSE: lead the carrier's future position (spread
-                // intercept points so they surround, not conga-line).
-                const dCarrier = pt_dist(inst.x, inst.y, Number(H.x), Number(H.y));
-                const lead = Math.min(14, dCarrier / 12); // frames ahead
-                const spreadX = ((Number(inst.id) * 37) % 61) - 30;
-                const spreadY = ((Number(inst.id) * 53) % 41) - 20;
-                const tx = Number(H.x) + (Number(H.hspeed) || 0) * lead + spreadX;
-                const ty = Number(H.y) + (Number(H.vspeed) || 0) * lead + spreadY;
-                inst.gmljdir = pt_dir(inst.x, inst.y, tx, ty);
-                inst.gmljforce = Math.max(Number(inst.gmljforce) || 0, dCarrier < 150 ? 1.35 : 1.2);
-                return;
-              }
               if (pos === 6) {
                 // D-line pass rush: push past the native 1.0 force cap so
                 // pressure arrives like a real pass rush.
@@ -505,8 +495,8 @@
                 try { inst.gmljforce = 1.28; } catch (_) {}
                 return r;
               }
-              if (pos >= 7) {
-                // TIGHT MAN COVERAGE
+              if (pos >= 7 && throwLive && !pastLoS) {
+                // TIGHT MAN COVERAGE — throw is live, stay with your man.
                 const players = window.GetWithArray(window.YYASSET_REF ? window.YYASSET_REF(0x0000006c) : null) || [];
                 const best = pickCoverTarget(inst, H, players);
                 if (best) {
@@ -518,6 +508,18 @@
                   return;
                 }
               }
+              // PURSUIT (run play, QB past the LoS, or no cover target):
+              // lead the carrier's future position (spread intercept points
+              // so they surround, not conga-line).
+              const dCarrier = pt_dist(inst.x, inst.y, Number(H.x), Number(H.y));
+              const lead = Math.min(14, dCarrier / 12); // frames ahead
+              const spreadX = ((Number(inst.id) * 37) % 61) - 30;
+              const spreadY = ((Number(inst.id) * 53) % 41) - 20;
+              const tx = Number(H.x) + (Number(H.hspeed) || 0) * lead + spreadX;
+              const ty = Number(H.y) + (Number(H.vspeed) || 0) * lead + spreadY;
+              inst.gmljdir = pt_dir(inst.x, inst.y, tx, ty);
+              inst.gmljforce = Math.max(Number(inst.gmljforce) || 0, dCarrier < 150 ? 1.35 : 1.2);
+              return;
             }
           }
         }
@@ -568,6 +570,6 @@
       B.throwAway = disciplined;
       window.RBDefense = B;
     }, 400);
-    window.ScrambleFix = 'v30';
+    window.ScrambleFix = 'v31';
   }, 500);
 })();
