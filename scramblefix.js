@@ -538,11 +538,44 @@
     }
     window.gml_Script_s_update_ball = wrappedBall;
     if (wrappedDest) window.gml_Script_s_get_destination = wrappedDest;
+    // DEFENSE STEERING OWNERSHIP — the RBC27 brain runs AFTER our wrapper in
+    // the player Step event and CLOBBERS our coverage/pursuit decisions:
+    //   1. RBDefense.pursueHumanScramblingQB sends EVERY defender within
+    //      420px at the scrambling QB (force 1.08-1.22) — the actual reason
+    //      "all of the defense chases me, no 1-on-1 coverage".
+    //   2. RBDefenseRework.updateDestination re-calls s_aim_AI_defense in
+    //      ball state 5, overwriting us again.
+    // Our s_get_destination branch owns the whole state-5 defense decision
+    // (cover while the throw is live, spread pursuit when it isn't), so
+    // both overrides are neutralized. Other states are untouched —
+    // s_get_destination's own switch handles them.
+    const ownDefenseSteering = () => {
+      const B = window.RBDefense;
+      if (B && typeof B.pursueHumanScramblingQB === 'function' && !B.pursueHumanScramblingQB.__rbuOwned) {
+        B.pursueHumanScramblingQB = function () { /* state-5 steering owned by the s_get_destination branch */ };
+        B.pursueHumanScramblingQB.__rbuOwned = true;
+        window.RBDefense = B;
+      }
+      const R = window.RBDefenseRework;
+      if (R && typeof R.updateDestination === 'function' && !R.updateDestination.__rbuOwned) {
+        const nativeUpdateDestination = R.updateDestination;
+        R.updateDestination = function (p, other) {
+          try {
+            const ball = ballInst();
+            if (ball && Number(ball.gmlstate) === 5) return; // our branch owns it
+          } catch (_) {}
+          return nativeUpdateDestination.apply(this, arguments);
+        };
+        R.updateDestination.__rbuOwned = true;
+        window.RBDefenseRework = R;
+      }
+    };
     // CPU THROWAWAY DISCIPLINE — the brain fires the ball out of bounds on
     // failed reads with no regard for down. On 3rd/4th-and-crucial, an
     // incomplete = punt / turnover on downs, so the QB extends the play
     // instead unless the rush has him dead to rights.
     const waitBrain = setInterval(() => {
+      ownDefenseSteering();
       const B = window.RBDefense;
       if (!B || typeof B.throwAway !== 'function' || typeof B.scrambleQB !== 'function' || B.throwAway.__discipline) return;
       clearInterval(waitBrain);
@@ -570,6 +603,7 @@
       B.throwAway = disciplined;
       window.RBDefense = B;
     }, 400);
-    window.ScrambleFix = 'v31';
+    const waitBrain2 = setInterval(ownDefenseSteering, 1200); // catch late brain boot
+    window.ScrambleFix = 'v32';
   }, 500);
 })();
