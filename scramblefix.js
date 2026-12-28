@@ -423,6 +423,24 @@
             // wrapper (momentum / joystick) — no AI steering, no auto-run.
             if (runAim && H && (H === inst || (inst && H.id === inst.id)) &&
                 (st === 1 || st === 2)) return;
+            // CPU ball-carrier run AI: the native case-5 movement sets
+            // jforce = clamp(balldist/40, .25, .75) — built for defenders
+            // closing on a loose ball, but the CARRIER gets it too, and he
+            // stands on the ball (balldist ≈ 0) → CPU QBs/RBs crawl at
+            // quarter speed. Give CPU possession a real run: full force,
+            // lookahead downfield, center drift, per-runner weave.
+            if (b && st === 5 && H && (H === inst || H.id === inst.id)) {
+              const cont0 = contRef();
+              if (cont0 && Number(cont0.gmlhuman_team) !== Number(cont0.gmlpossession)) {
+                const dir0 = Number(cont0.gmldrivedir) === -1 ? -1 : 1;
+                const weave = ((Number(inst.id) * 41) % 60) - 30;
+                const ty0 = Math.max(172, Math.min(428, Number(inst.y) * 0.9 + 236 * 0.1 + weave * 0.35));
+                const tx0 = Number(inst.x) + dir0 * 140;
+                inst.gmljdir = pt_dir(inst.x, inst.y, tx0, ty0);
+                inst.gmljforce = 1.0;
+                return;
+              }
+            }
             const scrambleLive = b && st === 5 && H &&
               Number(H.gmlposition) === 2 && H.gmlqb_rushing;
             if (scrambleLive) {
@@ -518,6 +536,38 @@
     }
     window.gml_Script_s_update_ball = wrappedBall;
     if (wrappedDest) window.gml_Script_s_get_destination = wrappedDest;
-    window.ScrambleFix = 'v29';
+    // CPU THROWAWAY DISCIPLINE — the brain fires the ball out of bounds on
+    // failed reads with no regard for down. On 3rd/4th-and-crucial, an
+    // incomplete = punt / turnover on downs, so the QB extends the play
+    // instead unless the rush has him dead to rights.
+    const waitBrain = setInterval(() => {
+      const B = window.RBDefense;
+      if (!B || typeof B.throwAway !== 'function' || typeof B.scrambleQB !== 'function' || B.throwAway.__discipline) return;
+      clearInterval(waitBrain);
+      const nativeThrowAway = B.throwAway;
+      const disciplined = function (qb, ball, cont) {
+        try {
+          const down = Number(cont && cont.gmldown) || 0;
+          if (down >= 3 && qb && !qb.gmldead) {
+            const defenders = (window.GetWithArray(window.YYASSET_REF ? window.YYASSET_REF(0x0000006d) : null) || []);
+            let nearest = 1e9;
+            for (const d of defenders) {
+              if (!d || d.gmldead || d.gmloffense === true) continue;
+              const gap = Math.hypot(Number(d.x) - Number(qb.x), Number(d.y) - Number(qb.y));
+              if (Number.isFinite(gap)) nearest = Math.min(nearest, gap);
+            }
+            const room = down >= 4 ? 70 : 95;
+            if (nearest > room) {
+              return B.scrambleQB.call(B, qb, ball, cont, 'crucial down ' + down + ' — extending instead of throwing away');
+            }
+          }
+        } catch (e) { console.warn('[scramblefix] throwaway', e); }
+        return nativeThrowAway.apply(this, arguments);
+      };
+      disciplined.__discipline = true;
+      B.throwAway = disciplined;
+      window.RBDefense = B;
+    }, 400);
+    window.ScrambleFix = 'v30';
   }, 500);
 })();
