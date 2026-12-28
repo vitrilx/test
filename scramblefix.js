@@ -390,6 +390,37 @@
 
     // ---- destination AI: touch steering while scrambling ---------------
     const nativeDest = window.gml_Script_s_get_destination;
+    // BLOCK SHEDDING — an engaged D-lineman is locked to his blocker until
+    // the engine releases him, which is why the pass rush never arrived.
+    // Mirror the native escape recipe (tryEscape): clear BOTH sides'
+    // engagement, play the shed anim, separate the pair. OP tuning: attempts
+    // every 350ms, ~60% success — blocks buy a moment, not a possession.
+    // Never sheds a genuine tackle on the ball-carrier.
+    const shedMap = new Map();
+    const shedBlock = (p, now) => {
+      try {
+        const eng = p.gmltackling;
+        if (!eng || eng === -4) return false;
+        const partners = window.GetWithArray ? window.GetWithArray(eng) : [];
+        const blocker = partners && partners[0];
+        if (!blocker || blocker.gmloffense !== true) return false;
+        const b = ballInst();
+        const H = b && holders(b)[0];
+        if (H && (blocker.id === H.id || blocker === H)) return false; // that's a sack in progress
+        const last = shedMap.get(p.id) || 0;
+        if (now - last < 350) return false;
+        shedMap.set(p.id, now);
+        if (Math.random() > 0.6) return false;
+        blocker.gmltackling = -4;
+        p.gmltackling = -4;
+        p.gmltackle_time = now;
+        blocker.gmltackle_time = now;
+        p.x += (Number(p.x) < Number(blocker.x) ? -7 : 7);
+        try { window.gml_Script_s_set_anim(p, blocker, 2); } catch (_) {}
+        try { window.gml_Script_s_set_anim(blocker, p, 2); } catch (_) {}
+        return true;
+      } catch (_) { return false; }
+    };
     // Stable man-coverage assignments: each DB/LB keeps his receiver until
     // the receiver is gone (destroyed, carrier, or no longer offense).
     // Re-picking "nearest" every frame made DBs swap targets mid-route.
@@ -480,7 +511,7 @@
             // live (QB behind the LoS). Only when the QB crosses the LoS
             // (throw physically impossible — the tuck guard takes over) or
             // the carrier is a runner does coverage release to pursuit.
-            if (H && H.gmloffense === true && (st === 1 || st === 2 || st === 5)) {
+            if (H && H.gmloffense === true && (st === 1 || st === 2 || st === 5 || st === 3)) {
               const cont = contRef();
               const dir = Number(cont ? cont.gmldrivedir : 1) || 1;
               const scrimX = cont ? Number(cont.gmlx_scrim) : NaN;
@@ -489,22 +520,40 @@
                 (st === 5 && H.gmlqb_rushing === true && Number(H.gmlposition) === 2);
               const pos = Number(inst.gmlposition);
               if (pos === 6) {
-                // D-line pass rush: push past the native 1.0 force cap so
-                // pressure arrives like a real pass rush.
+                // OP D-line: try to shed any block engagement first, then
+                // push way past the native 1.0 force cap (1.75) so pressure
+                // is constant.
+                shedBlock(inst, Date.now());
                 const r = nativeDest.apply(this, arguments); // native sets the beeline
-                try { inst.gmljforce = 1.28; } catch (_) {}
+                try { inst.gmljforce = 1.75; } catch (_) {}
                 return r;
               }
+              if (pos >= 7 && st === 3) {
+                // BALL IN FLIGHT: break on the ball (lead its velocity).
+                // Skip kicking plays — no flying at punts/FGs.
+                const kc = contRef();
+                if (!kc || !kc.gmlkicking || kc.gmlkicking === -4) {
+                  const bl = ballInst();
+                  if (bl) {
+                    const bx = Number(bl.x) + (Number(bl.hspeed) || 0) * 6;
+                    const by = Number(bl.y) + (Number(bl.vspeed) || 0) * 6;
+                    inst.gmljdir = pt_dir(inst.x, inst.y, bx, by);
+                    inst.gmljforce = 1.4;
+                    return;
+                  }
+                }
+              }
               if (pos >= 7 && throwLive && !pastLoS) {
-                // TIGHT MAN COVERAGE — throw is live, stay with your man.
+                // TIGHT MAN COVERAGE — shadow 10px deep, lead the route,
+                // close hard, mirror with a permanent edge.
                 const players = window.GetWithArray(window.YYASSET_REF ? window.YYASSET_REF(0x0000006c) : null) || [];
                 const best = pickCoverTarget(inst, H, players);
                 if (best) {
-                  const tx = Number(best.x) + dir * 16; // deeper than the receiver
-                  const ty = Number(best.y);
+                  const tx = Number(best.x) + (Number(best.hspeed) || 0) * 5 + dir * 10;
+                  const ty = Number(best.y) + (Number(best.vspeed) || 0) * 5;
                   const bd = pt_dist(inst.x, inst.y, Number(best.x), Number(best.y));
                   inst.gmljdir = pt_dir(inst.x, inst.y, tx, ty);
-                  inst.gmljforce = bd > 120 ? 1.3 : bd > 50 ? 1.15 : 1.02;
+                  inst.gmljforce = bd > 120 ? 1.5 : bd > 50 ? 1.28 : 1.10;
                   return;
                 }
               }
@@ -604,6 +653,6 @@
       window.RBDefense = B;
     }, 400);
     const waitBrain2 = setInterval(ownDefenseSteering, 1200); // catch late brain boot
-    window.ScrambleFix = 'v32';
+    window.ScrambleFix = 'v33';
   }, 500);
 })();
